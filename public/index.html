@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#201d1c">
+  <meta name="description" content="Altara's private inventory workspace for products, reservations, and weekly purchasing.">
+  <title>Inventory · Altara</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+      <div class="brand-lockup"><span class="brand-mark">A<span class="mark-dot">.</span></span><div><strong>ALTARA</strong><small>SALON OPERATIONS</small></div></div>
+      <p class="side-label">WORKSPACE</p>
+      <nav class="side-nav">
+        <button class="nav-item active" data-view="overview"><span class="nav-icon">◫</span> Overview</button>
+        <button class="nav-item" data-view="catalog"><span class="nav-icon">▦</span> Products</button>
+        <button class="nav-item" data-view="purchasing"><span class="nav-icon">≋</span> Purchasing <span id="nav-count" class="nav-count">0</span></button>
+      </nav>
+      <div class="sidebar-foot"><span class="live-dot"></span> PRIVATE WORKSPACE<br><span class="side-foot-sub">Stock that stays in sync.</span></div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar"><div class="mobile-brand">ALTARA <span>/ INVENTORY</span></div><div class="topbar-left">INVENTORY <span class="top-sep">/</span> <span id="crumb">OVERVIEW</span></div><div class="topbar-right"><button id="profile-button" class="profile-button" data-action="profile">My name</button><button id="role-badge" class="role-badge" data-action="roles" title="Manager roles">Loading</button><span id="avatar" class="avatar">A</span></div></header>
+      <main id="main" tabindex="-1">
+        <div class="loading"><div class="spinner"></div><p>Opening inventory…</p></div>
+      </main>
+      <footer class="footer">ALTARA <span>·</span> A calmer way to keep the shelves ready.</footer>
+    </div>
+    <nav class="mobile-nav" aria-label="Main navigation"><button class="active" data-view="overview"><span>◫</span>Overview</button><button data-view="catalog"><span>▦</span>Products</button><button data-view="purchasing"><span>≋</span>Purchase</button></nav>
+  </div>
+  <div id="dialog-root"></div><div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

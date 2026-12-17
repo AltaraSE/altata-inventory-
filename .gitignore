@@ -1,0 +1,12 @@
+.env*
+.dev.vars*
+.wrangler/
+node_modules/
+*.zip
+*.csv
+*.sqlite*
+inventory.json
+photos/
+photos.json
+restore.sql
+.DS_Store
