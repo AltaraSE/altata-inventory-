@@ -1,6 +1,6 @@
 {
  "name":"altara-inventory","main":"worker/index.js","compatibility_date":"2026-01-01",
  "assets":{"directory":"./public","binding":"ASSETS","run_worker_first":["/api/*"]},
- "d1_databases":[{"binding":"DB","database_name":"altara-inventory-db","database_id":"REPLACE_BEFORE_DEPLOY"}],
+ "d1_databases":[{"binding":"DB","database_name":"altara-inventory-db",database_id":"7f401f33-62d1-4dce-8d09-3b306c9674ba"],
  "r2_buckets":[{"binding":"BUCKET","bucket_name":"altara-inventory-photos"}]
 }
