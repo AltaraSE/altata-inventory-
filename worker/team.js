@@ -18,7 +18,12 @@ export async function team(req,env,actor){
   if(req.method==='GET'){
     const {results}=await db.prepare('SELECT value FROM settings WHERE key LIKE ? ORDER BY key').bind(prefix+'%').all()
     const list=results.map(r=>JSON.parse(r.value)).filter(e=>!protectedEmails.includes(e.email))
-    return result({members:[...protectedEmails.map(email=>({email,name:email.split('@')[0],role:'Owner',active:true})),...list],mail:!!env.AUTH_ADMIN_KEY})
+    const names=await Promise.all(protectedEmails.map(async(email,i)=>{
+      const profile=await db.prepare('SELECT preferred_name FROM profiles WHERE email=?').bind(email).first()
+      return {email,name:profile?.preferred_name?.trim()||(i===0?'Eric Hidrogo':'Selena'),role:'Owner',active:true}
+    }))
+    const mail=!!env.AUTH_ADMIN_KEY && env.TEAM_URL===new URL(req.url).origin
+    return result({members:[...names,...list],mail})
   }
   if(req.method!=='POST')return bad('Method unavailable.',405)
   const b=await req.json().catch(()=>null)
@@ -42,7 +47,13 @@ export async function team(req,env,actor){
     const send=await fetch(env.AUTH_URL+'/auth/v1/'+(invite?'invite':'recover')+'?redirect_to='+encodeURIComponent(redirect+'/password.html'),{
       method:'POST',headers:{apikey:invite?env.AUTH_ADMIN_KEY:env.AUTH_KEY,'Content-Type':'application/json'},body:JSON.stringify({email})
     })
-    if(!send.ok)return bad('Email request failed. Check SMTP and rate limits. For an existing account use Reset password.',502)
+    if(!send.ok){
+      const info=await send.json().catch(()=>({}))
+      if(send.status===429)return bad('Too many email requests. Wait a few minutes before retrying.',429)
+      if(send.status===401||send.status===403)return bad('Check the Supabase project and email API keys in Cloudflare.',502)
+      if(['email_exists','user_already_exists'].includes(info?.code))return bad('Account already exists. Choose Reset password instead.',409)
+      return bad('Email request failed. Check Supabase Auth logs and the Gmail SMTP settings.',502)
+    }
     return result({ok:true})
   }
   if(!['add','save','disable','enable'].includes(b.action))return bad('Invalid action.')

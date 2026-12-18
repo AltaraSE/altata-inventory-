@@ -68,3 +68,11 @@ test('invitation and recovery flow uses the configured origin and approved email
  await call('lead',{action:'disable',email:'staff@test.com'})
  assert.equal((await call('staff',{token:'staff',password:'test password sample'},'password')).status,403)
 })
+test('directory shows owner names, honors profile and shows configured mail actions',async t=>{
+ const {call,db}=setup(t)
+ const list=await (await call('eric')).json()
+ assert.deepEqual(list.members.map(x=>x.name),['Eric Hidrogo','Selena'])
+ assert.equal(list.mail,true)
+ db.exec("insert into profiles values('selena@test.com','Selena O.','now')")
+ assert.equal((await (await call('eric')).json()).members[1].name,'Selena O.')
+})

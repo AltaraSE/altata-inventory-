@@ -212,9 +212,9 @@ async function loadEmployees(){
     if(!list.isConnected)return
     const owner=state.data.user.owner
     $('#new-person').onclick=()=>editEmployee()
-    list.innerHTML='<div class="team-head"><b>'+members.filter(m=>m.active).length+' enabled</b> · '+(mail?'Email actions available':'Supabase account setup is separate')+'</div>'+
-      members.map((m,i)=>`<div class="person"><span class="monogram">${safe(initials(m.name))}</span><div class="person-name"><strong>${safe(m.name)}</strong><small>${safe(m.email)}</small></div><div>${safe(m.role)}<small class="${m.active?'enabled':''}">${m.active?'Enabled':'Disabled'}</small></div>${(m.role==='Owner'&&(!owner||!mail||m.email===state.data.user.email))||(!owner&&m.role==='Manager')?'<small>Protected</small>':'<button class="button outline small" data-person="'+i+'">Manage</button>'}</div>`).join('')+
-      '<p class="team-head">Enabled means the address has inventory access. A confirmed Supabase account is also required. Disabling access keeps previous reservations and usage history.</p>'
+    list.innerHTML='<div class="team-head"><b>'+members.filter(m=>m.active).length+' enabled</b> · '+(mail?'Invitations available':'Check email setup in Cloudflare')+'</div>'+
+      members.map((m,i)=>`<div class="person"><span class="monogram">${safe(initials(m.name))}</span><div class="person-name"><strong>${safe(m.name)}</strong><small>${safe(m.email)}</small></div><div>${safe(m.role)}<small class="${m.active?'enabled':''}">${m.active?'Enabled':'Disabled'}</small></div>${(m.role==='Owner'&&(!owner||!mail||m.email===state.data.user.email))||(!owner&&m.role==='Manager')?'<small class="protected">Protected</small>':'<button class="button outline small" data-person="'+i+'">Manage</button>'}</div>`).join('')+
+      '<p class="team-head">Enabled staff can sign in after confirming their email. Disabling access preserves their reservations and stock history.</p>'
     list.querySelectorAll('[data-person]').forEach(btn=>btn.onclick=()=>editEmployee(members[Number(btn.dataset.person)],mail))
   }catch(err){list.textContent=err.message}
 }
@@ -222,7 +222,7 @@ function editEmployee(m,mail){
   if(m?.role==='Owner'){
     modal('Owner account','<p>'+safe(m.email)+'</p><p>Full access, including backups and employee roles. Confirm this email belongs to your co-owner.</p>'+selectField('Email action','mailAction',['Send invitation','Reset password']),async f=>{
       await postTeam({action:f.get('mailAction')==='Send invitation'?'invite':'reset',email:m.email})
-      toast('Email request accepted.')
+      toast('Request accepted. Check the recipient’s inbox and spam folder.')
     },'Send email')
     return
   }
@@ -252,7 +252,7 @@ function editEmployee(m,mail){
       btn.disabled=true
       try{
         await postTeam({email:m.email,action:key==='toggle'?(m.active?'disable':'enable'):key})
-        closeModal();toast(key==='toggle'?'Access updated.':'Email request accepted.');await refresh()
+        closeModal();toast(key==='toggle'?'Access updated.':'Request accepted. Check the recipient’s inbox and spam folder.');await refresh()
       }catch(err){btn.disabled=false;fail(err)}
     }
   }
