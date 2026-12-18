@@ -84,3 +84,17 @@
 .shelves .select{flex:1 1 42%;min-width:0;width:45%;padding-left:8px}
 .shelves .search{font-size:16px}
 }
+
+.shelves{container-type:inline-size}
+.shelves .toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.shelves .search-wrap{grid-column:1/-1;min-width:0}
+.shelves .toolbar .select{width:100%;min-width:0}
+@container (min-width:600px){
+  .shelves .toolbar{grid-template-columns:minmax(0,1fr) 155px 175px}
+  .shelves .search-wrap{grid-column:auto}
+}
+@container (max-width:310px){
+  .shelves .toolbar{grid-template-columns:1fr}
+}
+.shelves .card-numbers>div{padding:7px 2px;text-align:center}
+.shelves .card-numbers>div:last-child{text-align:center}
