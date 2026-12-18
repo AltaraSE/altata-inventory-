@@ -40,13 +40,24 @@ function reservationRow(r) {
   const d = new Date(`${r.service_date}T12:00:00`), own = state.data.user.manager || r.stylist_email === state.data.user.email;
   return `<div class="list-row reservation-row"><div class="date-square"><strong>${d.getDate()}</strong><small>${d.toLocaleString('en-US',{month:'short'})}</small></div><div class="list-row-main"><div class="row-title">${safe(r.product_name)}${r.variant ? ` · ${safe(r.variant)}` : ''}</div><div class="row-sub">${safe(r.category)} · ${safe(r.qty)} ${safe(r.unit)}</div><div class="row-sub">${safe(r.service_type)} · ${safe(r.stylist_name)}${r.note ? ` · ${safe(r.note)}` : ''}</div></div>${own ? `<div class="row-controls"><button data-action="use" data-id="${safe(r.id)}">Mark used</button><button data-action="cancel" data-id="${safe(r.id)}">Cancel</button></div>` : ''}</div>`;
 }
-function overview() {
-  const buy = toBuy(), reservations = state.data.reservations;
-  return `${header('Good to have on hand.', 'A clear view of what is stocked, held, and needed next.')}
-    <section class="hero"><div><div class="hero-kicker">THE DAILY WORKSPACE</div><h2>Keep the next appointment ready.</h2><p>Reserve what you need for a color or treatment. Availability and the weekly purchase list update together.</p></div><button class="button light" data-action="reserve">+ Reserve product</button></section>
-    ${sampleNotice()}${state.data.user.owner ? '<section class="panel backup-panel"><div><h2 class="panel-title">Keep a copy of inventory</h2><p class="panel-sub">Export a spreadsheet of every product, or save a full ZIP with products, all reservations, stock history, roles, and uploaded product photos. Keep the ZIP somewhere private; restoring it requires help.</p></div><div class="backup-actions"><a class="button outline" href="/api/inventory.csv">Export products CSV</a><a class="button dark" href="/api/backup.zip">Download full backup</a></div></section>' : ''}${summaryCards()}
-    <div class="grid-two"><section class="panel"><div class="panel-head"><div><h2 class="panel-title">${'Upcoming reservations'}</h2><p class="panel-sub">Held for services, until used or cancelled</p></div><button class="text-link" data-action="reserve">+ Add</button></div>${reservations.length ? reservations.slice(0,6).map(reservationRow).join('') : '<div class="empty">No products reserved yet. Start with an upcoming color or treatment.</div>'}</section>
-    <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Needs attention</h2><p class="panel-sub">Based on what is available now</p></div><button class="text-link" data-view="purchasing">View list →</button></div>${buy.length ? buy.slice(0,5).map(p => `<div class="list-row">${thumb(p)}<div class="list-row-main"><div class="row-title">${safe(p.name)}</div><div class="row-sub">${safe(p.brand)} · ${statusLabel(p)}</div></div><div class="row-qty"><strong>${need(p)}</strong><span>TO BUY</span></div></div>`).join('') : '<div class="empty">Everything is above its reorder point.</div>'}</section></div>`;
+function settings(){
+  if(!state.data.user.owner)return overview()
+  return header('Settings','Owner tools') + `<section class="panel archive"><h2 class="panel-title">Inventory backups</h2><p>Use the spreadsheet for shelf counts. The full ZIP also includes reservations, stock history, roles and uploaded photos. Store it privately. Restoring a ZIP requires technical help.</p><div class="backup-actions"><a class="button dark" href="/api/backup.zip">Download full backup</a><a class="button outline" href="/api/inventory.csv">Export products CSV</a></div></section><button class="text-link" data-view="overview">← Overview</button>`
+}
+function overview(){
+  const buy=toBuy(), reservations=[...state.data.reservations].sort((a,b)=>a.service_date.localeCompare(b.service_date))
+  const date=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:'America/Chicago'})
+  const stock=active().reduce((n,p)=>n+number(p.on_hand),0)
+  return `<div class="desk">
+    <section class="day"><div><div class="eyebrow">${date}</div><h1>Salon inventory</h1><button class="shelf" data-view="catalog">${stock} units on shelf · Browse products →</button></div><button class="button light" data-action="reserve">+ Reserve product</button></section>
+    ${sampleNotice()}${summaryCards()}
+    <div class="grid-two"><section class="panel"><div class="panel-head"><div><h2 class="panel-title">Reservations</h2><p class="panel-sub">All stylists · Earliest service first</p></div><button class="text-link" data-action="reserve">+ Add</button></div>
+    ${reservations.length?reservations.slice(0,5).map(reservationRow).join(''):'<div class="empty">No products reserved.</div>'}
+    ${reservations.length>5?'<details class="more"><summary>More reservations ('+(reservations.length-5)+')</summary>'+reservations.slice(5).map(reservationRow).join('')+'</details>':''}</section>
+    <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Restock priorities</h2><p class="panel-sub">Overbooked products first</p></div></div>
+    ${buy.length?buy.slice(0,5).map(p=>`<div class="list-row">${thumb(p)}<div class="list-row-main"><div class="row-title">${safe(p.name)} ${safe(p.variant)}</div><div class="row-sub">${safe(p.brand)} · ${statusLabel(p)}</div></div><div class="row-qty"><strong>${need(p)}</strong><span>TO BUY</span></div></div>`).join(''):'<div class="empty">Nothing on the purchase list.</div>'}
+    <button class="text-link full-list" data-view="purchasing">View purchase list (${buy.length}) →</button></section></div>
+    ${state.data.user.owner?'<button class="text-link full-list" data-view="settings">Settings &amp; backups →</button>':''}</div>`
 }
 function productCard(p) {
   const draft = p.status === 'draft', manager = state.data.user.manager;
@@ -86,13 +97,14 @@ function purchasing() {
 }
 function render() {
   if (!state.data) return;
-  const labels = {overview:'OVERVIEW',catalog:'PRODUCTS',purchasing:'PURCHASING',employees:'EMPLOYEES'};
+  if(state.view==='settings'&&!state.data.user.owner) state.view='overview'
+  const labels = {settings:'SETTINGS',overview:'OVERVIEW',catalog:'PRODUCTS',purchasing:'PURCHASING',employees:'EMPLOYEES'};
   $('#crumb').textContent = labels[state.view]; $('#role-badge').textContent = state.data.user.owner?'OWNER':state.data.user.manager ? 'MANAGER' : 'STAFF'; $('#avatar').textContent = initials(state.data.user.name) || 'A'; $('#nav-count').textContent = toBuy().length;
   $('#role-badge').disabled = !state.data.user.manager;
   document.querySelectorAll('[data-view=employees]').forEach(el=>el.hidden=!state.data.user.manager)
   if(state.view==='employees'&&!state.data.user.manager)state.view='overview'
   document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('active',el.dataset.view===state.view));
-  $('#main').innerHTML = ({ overview, catalog, purchasing, employees })[state.view]();
+  $('#main').innerHTML = ({ settings, overview, catalog, purchasing, employees })[state.view]();
 }
 function view(key) { state.view = key; render(); window.scrollTo({top:0,behavior:'smooth'}); }
 function closeModal() { $('#dialog-root').innerHTML = ''; document.body.style.overflow = ''; }
