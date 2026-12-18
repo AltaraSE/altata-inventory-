@@ -67,3 +67,20 @@
 .archive p{max-width:60ch;line-height:1.6}
 .archive .backup-actions{display:flex;gap:12px;flex-wrap:wrap}
 @media(max-width:550px){.day .button{width:100%}.desk .stat-card{padding:13px}.desk .row-controls button{min-height:42px}}
+
+.shelves .toolbar{margin-bottom:0}
+.shelves .search,.shelves .select{font-size:14px;min-height:46px;color:#423630}
+.result-line{display:flex;align-items:center;justify-content:space-between;padding:10px 0 14px;color:#66584f;font-size:13px}
+.result-line button{min-height:36px}
+.shelves .card-info,.shelves .product-card{min-width:0;overflow-wrap:anywhere}
+.shelves .card-numbers{margin-top:auto;padding-top:14px}
+.shelves .card-numbers>div:last-child{background:#f3eee6;border-radius:7px}
+.shelves .card-actions .button{min-height:40px}
+.shelves .card-actions [data-action=reserve]{flex:1 0 100%;font-size:14px;min-height:44px}
+.shelves .card-actions [data-action=receive]{white-space:nowrap}
+.shelves .variant,.shelves .card-numbers small{color:#746357}
+@media(max-width:620px){
+.shelves .search-wrap{flex:1 0 100%;min-width:0}
+.shelves .select{flex:1 1 42%;min-width:0;width:45%;padding-left:8px}
+.shelves .search{font-size:16px}
+}

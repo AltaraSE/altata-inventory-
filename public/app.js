@@ -66,24 +66,36 @@ function productCard(p) {
     <div class="card-actions">${draft ? (manager ? `<button class="button outline small" data-action="edit" data-id="${safe(p.id)}">Review details →</button>` : '') : `<button class="button dark small" data-action="reserve" data-id="${safe(p.id)}">Reserve</button>${manager ? `<button class="button outline small" data-action="receive" data-id="${safe(p.id)}">+ Receive</button>` : ''}`}${manager && !draft ? `<button class="button ghost small" data-action="count" data-id="${safe(p.id)}">Count</button><button class="button ghost small" data-action="edit" data-id="${safe(p.id)}" aria-label="Edit ${safe(p.name)}">Edit</button>` : ''}</div></article>`;
 }
 function filteredProducts() {
-  return state.data.products.filter(p => {
-    const query = state.search.toLowerCase();
-    const matches = `${p.brand} ${p.name} ${p.variant} ${p.sku}`.toLowerCase().includes(query);
-    const filter = state.filter === 'all' || (state.filter === 'attention' && statusOf(p) !== 'good') || (state.filter === 'draft' && p.status === 'draft');
-    return matches && filter && (state.category === 'all' || p.category === state.category);
-  });
+  const terms=state.search.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return state.data.products.filter(p=>{
+    const text=[p.brand,p.name,p.variant,p.sku,p.category].join(' ').toLowerCase()
+    const matches=terms.every(t=>text.includes(t))
+    const stock=state.filter==='all'||(state.filter==='available'&&p.status==='active'&&available(p)>0)||
+      (state.filter==='attention'&&statusOf(p)!=='good')||(state.filter==='held'&&number(p.reserved)>0)||state.filter===statusOf(p)
+    return matches && stock && (state.category==='all'||p.category===state.category)
+  })
 }
-function catalogResults() {
-  const filtered = filteredProducts();
-  const manager = state.data.user.manager;
-  return filtered.length ? `<div class="product-grid">${filtered.map(productCard).join('')}</div>` : `<div class="panel empty">No matching products. ${manager ? 'Add a product or adjust the search.' : 'Try another search.'}</div>`;
+function catalogResults(){
+  const items=filteredProducts()
+  return `<div class="result-line"><span role="status">${items.length} of ${state.data.products.length} products</span><button type="button" class="text-link" id="reset-products">Clear filters</button></div>`+
+    (items.length?`<div class="product-grid">${items.map(productCard).join('')}</div>`:'<div class="panel empty">No matching products. Try a shorter shade number or clear filters.</div>')
 }
-function catalog() {
-  const manager = state.data.user.manager;
-  return `${header('The product shelf.', 'Find a product, hold it for a service, or add received stock.', manager ? `<button class="button primary" data-action="add">+ Add product</button>` : '')}${sampleNotice()}<div class="note-box"><span><strong>Confirm starting counts</strong> · PHOTO COUNT · VERIFY means a visible minimum, not a confirmed count. Count each shade before ordering; some IGORA labels were obscured and need separate entry.</span></div>
-    <div class="toolbar"><div class="search-wrap"><input class="search" id="product-search" type="search" placeholder="Search brand, shade, SKU…" value="${safe(state.search)}" aria-label="Search products"></div><select class="select" id="product-filter" aria-label="Stock filter"><option value="all" ${state.filter==='all'?'selected':''}>All status</option><option value="attention" ${state.filter==='attention'?'selected':''}>Needs attention</option><option value="draft" ${state.filter==='draft'?'selected':''}>Photo intake</option></select><select class="select" id="category-filter" aria-label="Category"><option value="all">All categories</option>${categories.map(c=>`<option value="${safe(c)}" ${state.category===c?'selected':''}>${safe(c)}</option>`).join('')}</select></div>
-    <div id="catalog-results">${catalogResults()}</div>`;
+function catalog(){
+  const options=(pairs,key)=>pairs.map(([value,label])=>`<option value="${safe(value)}" ${state[key]===value?'selected':''}>${safe(label)}</option>`).join('')
+  const groups=[...new Set(state.data.products.map(p=>p.category).filter(Boolean))].sort()
+  return `<section class="shelves">${header('Products','Search by brand, shade, category or SKU.',state.data.user.manager?'<button class="button primary" data-action="add">+ Add product</button>':'')}${sampleNotice()}
+  ${state.data.products.some(p=>p.sample===2)?'<div class="note-box">Photo counts are estimates. Check each flagged shade before ordering, including obscured IGORA labels.</div>':''}
+  <div class="toolbar"><div class="search-wrap"><input class="search" id="product-search" type="search" placeholder="Try IGORA 6-0" value="${safe(state.search)}" aria-label="Search products"></div>
+  <select class="select" id="product-filter" aria-label="Stock filter">${options([['all','All stock'],['available','Available now'],['held','Reserved'],['attention','Needs attention'],['low','Low stock'],['out','Unavailable'],['over','Overbooked'],['draft','Photo intake']],'filter')}</select>
+  <select class="select" id="category-filter" aria-label="Category">${options([['all','All categories'],...groups.map(c=>[c,c])],'category')}</select></div>
+  <div id="catalog-results">${catalogResults()}</div></section>`
 }
+document.addEventListener('click',e=>{
+  if(e.target.id!=='reset-products')return
+  Object.assign(state,{search:'',filter:'all',category:'all'})
+  render()
+  $('#product-search').focus()
+})
 function purchaseRow(p) { return `<tr><td><div class="prod">${safe(p.name)} ${p.variant ? `· ${safe(p.variant)}` : ''}</div><div class="meta">${safe(p.brand)} · ${safe(p.unit)}${p.sample===1?' · SAMPLE':p.sample===2?' · PHOTO COUNT TO VERIFY':''}</div></td><td>${p.on_hand}</td><td>${p.reserved}</td><td>${available(p)}</td><td>${badge(p)}</td><td class="order">${need(p)}</td></tr>`; }
 function purchaseGroup(title, subtitle, products) {
   if (!products.length) return '';
