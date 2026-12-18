@@ -141,3 +141,11 @@
 #read-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:25vh;overflow:auto}
 #matches{overflow-wrap:anywhere}
 @media(max-width:500px){.shop-actions .button{flex:1 1 120px}.shopping .vendor{width:100%}}
+.rights{min-width:0;margin:0;padding:12px 18px;border:1px solid #dfd4c9;border-radius:14px}
+.rights legend{font-weight:700;color:#734f3d;padding:0 6px}
+.rights small,#events small{color:#715f52;line-height:1.5}
+.rights .grant{font-size:15px;margin:0;padding:10px 0;border-bottom:1px solid #eee6dd;cursor:pointer}
+.rights .grant:last-child{border:0}
+.audit-link{display:block;margin-top:12px}
+#events article{overflow-wrap:anywhere;padding:12px 0;border-bottom:1px solid #e3d9d0}
+#events p{margin:6px 0;line-height:1.5}

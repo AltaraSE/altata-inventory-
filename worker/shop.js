@@ -8,7 +8,7 @@ export async function readShop(db){
  return {raw,data}
 }
 function next(data){return JSON.stringify({...data,rev:crypto.randomUUID()})}
-export async function shop(req,db,manager){
+export async function shop(req,db,manager,basket){
  const {data,raw}=await readShop(db)
  if(req.method==='GET')return send(data)
  if(req.method!=='POST')return fail('Invalid request.',405)
@@ -22,6 +22,7 @@ export async function shop(req,db,manager){
    if(b.supplier===stores[2])suppliers.delete(b.id)
    else suppliers.set(b.id,b.supplier)
  }else{
+   if(!basket)return fail('Basket access required.',403)
    if(!Array.isArray(b.changes)||!b.changes.length||b.changes.length>500)return fail('Check basket changes.')
    const ids=new Set((await db.prepare("SELECT id FROM products WHERE status='active'").all()).results.map(p=>p.id))
    for(const row of b.changes){

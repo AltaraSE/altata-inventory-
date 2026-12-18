@@ -1,3 +1,5 @@
+const can=k=>state.data.user.owner||state.data.user.permissions?.includes(k)
+let directory
 const $ = (s, root = document) => root.querySelector(s);
 const safe = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const state = { view: 'overview', data: null, search: '', filter: 'all', category: 'all', busy: false };
@@ -29,7 +31,7 @@ function initials(name) { return name.split(/\s+/).slice(0,2).map(x => x[0] || '
 function header(title, subtitle, action = '') { return `<div class="heading-row"><div><div class="eyebrow">ALTARA / INVENTORY</div><h1>${title}</h1><p class="subtext">${subtitle}</p></div>${action}</div>`; }
 function sampleNotice() {
   if (!state.data.products.some(p => p.sample === 1)) return '';
-  return `<div class="note-box sample-note"><span><strong>Sample inventory</strong> · These products are examples. Replace them when you’re ready for your real shelf count.</span>${state.data.user.manager ? `<button data-action="clear-samples">Clear samples</button>` : ''}</div>`;
+  return `<div class="note-box sample-note"><span><strong>Sample inventory</strong> · These products are examples. Replace them when you’re ready for your real shelf count.</span>${can('samples') ? `<button data-action="clear-samples">Clear samples</button>` : ''}</div>`;
 }
 function summaryCards() {
   const products = active(), buy = toBuy(), over = buy.filter(p => statusOf(p) === 'over').length;
@@ -37,7 +39,7 @@ function summaryCards() {
   return `<div class="stats"><div class="stat-card"><div class="label">Products tracked</div><div class="value">${products.length}</div><div class="hint">Across the salon</div></div><div class="stat-card"><div class="label">Units reserved</div><div class="value">${held}</div><div class="hint">For upcoming services</div></div><div class="stat-card warning"><div class="label">Purchase list</div><div class="value">${buy.length}</div><div class="hint">Items needing attention</div></div><div class="stat-card critical"><div class="label">Overbooked</div><div class="value">${over}</div><div class="hint">Reservations exceed stock</div></div></div>`;
 }
 function reservationRow(r) {
-  const d = new Date(`${r.service_date}T12:00:00`), own = state.data.user.manager || r.stylist_email === state.data.user.email;
+  const d = new Date(`${r.service_date}T12:00:00`), own = can('oversee') || can('reserve') && r.stylist_email === state.data.user.email;
   return `<div class="list-row reservation-row"><div class="date-square"><strong>${d.getDate()}</strong><small>${d.toLocaleString('en-US',{month:'short'})}</small></div><div class="list-row-main"><div class="row-title">${safe(r.product_name)}${r.variant ? ` · ${safe(r.variant)}` : ''}</div><div class="row-sub">${safe(r.category)} · ${safe(r.qty)} ${safe(r.unit)}</div><div class="row-sub">${safe(r.service_type)} · ${safe(r.stylist_name)}${r.note ? ` · ${safe(r.note)}` : ''}</div></div>${own ? `<div class="row-controls"><button data-action="use" data-id="${safe(r.id)}">Mark used</button><button data-action="cancel" data-id="${safe(r.id)}">Cancel</button></div>` : ''}</div>`;
 }
 function settings(){
@@ -49,9 +51,9 @@ function overview(){
   const date=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:'America/Chicago'})
   const stock=active().reduce((n,p)=>n+number(p.on_hand),0)
   return `<div class="desk">
-    <section class="day"><div><div class="eyebrow">${date}</div><h1>Salon inventory</h1><button class="shelf" data-view="catalog">${stock} units on shelf · Browse products →</button></div><button class="button light" data-action="reserve">+ Reserve product</button></section>
+    <section class="day"><div><div class="eyebrow">${date}</div><h1>Salon inventory</h1><button class="shelf" data-view="catalog">${stock} units on shelf · Browse products →</button></div><button class="button light" ${can('reserve')?'':'hidden'} data-action="reserve" >+ Reserve product</button></section>
     ${sampleNotice()}${summaryCards()}
-    <div class="grid-two"><section class="panel"><div class="panel-head"><div><h2 class="panel-title">Reservations</h2><p class="panel-sub">All stylists · Earliest service first</p></div><button class="text-link" data-action="reserve">+ Add</button></div>
+    <div class="grid-two"><section class="panel"><div class="panel-head"><div><h2 class="panel-title">Reservations</h2><p class="panel-sub">All stylists · Earliest service first</p></div><button class="text-link" ${can('reserve')?'':'hidden'} data-action="reserve" >+ Add</button></div>
     ${reservations.length?reservations.slice(0,5).map(reservationRow).join(''):'<div class="empty">No products reserved.</div>'}
     ${reservations.length>5?'<details class="more"><summary>More reservations ('+(reservations.length-5)+')</summary>'+reservations.slice(5).map(reservationRow).join('')+'</details>':''}</section>
     <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Restock priorities</h2><p class="panel-sub">Overbooked products first</p></div></div>
@@ -60,10 +62,10 @@ function overview(){
     ${state.data.user.owner?'<button class="text-link full-list" data-view="settings">Settings &amp; backups →</button>':''}</div>`
 }
 function productCard(p) {
-  const draft = p.status === 'draft', manager = state.data.user.manager;
+  const draft = p.status === 'draft', manager = can('products');
   return `<article class="product-card"><div class="card-top">${thumb(p)}<div class="card-info"><div class="brand-name">${safe(p.brand || 'PHOTO INTAKE')}</div><div class="card-title">${safe(p.name)}</div><div class="variant">${safe(p.variant || p.category)} · ${safe(p.unit)}</div></div></div><div class="card-meta">${badge(p)}${p.sample === 1 ? '<span class="mini-tag">SAMPLE</span>' : p.sample === 2 ? '<span class="mini-tag">PHOTO COUNT · VERIFY</span>' : ''}${p.sku ? `<span class="mini-tag">${safe(p.sku)}</span>` : ''}</div>
     <div class="card-numbers"><div><strong>${p.on_hand}</strong><small>ON SHELF</small></div><div><strong>${p.reserved}</strong><small>RESERVED</small></div><div><strong class="${available(p)<0?'negative':''}">${draft?'–':available(p)}</strong><small>AVAILABLE</small></div></div>
-    <div class="card-actions">${draft ? (manager ? `<button class="button outline small" data-action="edit" data-id="${safe(p.id)}">Review details →</button>` : '') : `<button class="button dark small" data-action="reserve" data-id="${safe(p.id)}">Reserve</button>${manager ? `<button class="button outline small" data-action="receive" data-id="${safe(p.id)}">+ Receive</button>` : ''}`}${manager && !draft ? `<button class="button ghost small" data-action="count" data-id="${safe(p.id)}">Count</button><button class="button ghost small" data-action="edit" data-id="${safe(p.id)}" aria-label="Edit ${safe(p.name)}">Edit</button>` : ''}</div></article>`;
+    <div class="card-actions">${draft ? (manager ? `<button class="button outline small" data-action="edit" data-id="${safe(p.id)}">Review details →</button>` : '') : `<button class="button dark small" ${can('reserve')?'':'hidden'} data-action="reserve"  data-id="${safe(p.id)}">Reserve</button>${can('receive') ? `<button class="button outline small" data-action="receive"  data-id="${safe(p.id)}">+ Receive</button>` : ''}`}${can('count') && !draft ? `<button class="button ghost small" data-action="count" data-id="${safe(p.id)}">Count</button>` : ''}${manager && !draft ? `<button class="button ghost small" data-action="edit"  data-id="${safe(p.id)}" aria-label="Edit ${safe(p.name)}">Edit</button>` : ''}</div></article>`;
 }
 function filteredProducts() {
   const terms=state.search.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -83,9 +85,9 @@ function catalogResults(){
 function catalog(){
   const options=(pairs,key)=>pairs.map(([value,label])=>`<option value="${safe(value)}" ${state[key]===value?'selected':''}>${safe(label)}</option>`).join('')
   const groups=[...new Set(state.data.products.map(p=>p.category).filter(Boolean))].sort()
-  return `<section class="shelves">${header('Products','Search by brand, shade, category or SKU.',state.data.user.manager?'<button class="button primary" data-action="add">+ Add product</button>':'')}${sampleNotice()}
+  return `<section class="shelves">${header('Products','Search by brand, shade, category or SKU.',can('products')?'<button class="button primary" data-action="add">+ Add product</button>':'')}${sampleNotice()}
   ${state.data.products.some(p=>p.sample===2)?'<div class="note-box">Photo counts are estimates. Check each flagged shade before ordering, including obscured IGORA labels.</div>':''}
-  <div class="shop-actions"><button class="button outline small" id="scan-catalog">Scan barcode</button>${state.data.user.manager?'<button class="button outline small" id="catalog-log">Inventory history</button>':''}</div><div class="toolbar"><div class="search-wrap"><input class="search" id="product-search" type="search" placeholder="Try IGORA 6-0" value="${safe(state.search)}" aria-label="Search products"></div>
+  <div class="shop-actions"><button class="button outline small" id="scan-catalog">Scan barcode</button>${can('history')?'<button class="button outline small" id="catalog-log">Inventory history</button>':''}</div><div class="toolbar"><div class="search-wrap"><input class="search" id="product-search" type="search" placeholder="Try IGORA 6-0" value="${safe(state.search)}" aria-label="Search products"></div>
   <select class="select" id="product-filter" aria-label="Stock filter">${options([['all','All stock'],['available','Available now'],['held','Reserved'],['attention','Needs attention'],['low','Low stock'],['out','Unavailable'],['over','Overbooked'],['draft','Photo intake']],'filter')}</select>
   <select class="select" id="category-filter" aria-label="Category">${options([['all','All categories'],...groups.map(c=>[c,c])],'category')}</select></div>
   <div id="catalog-results">${catalogResults()}</div></section>`
@@ -113,10 +115,10 @@ function render() {
   if (!state.data) return;
   if(state.view==='settings'&&!state.data.user.owner) state.view='overview'
   const labels = {settings:'SETTINGS',overview:'OVERVIEW',catalog:'PRODUCTS',purchasing:'PURCHASING',employees:'EMPLOYEES'};
-  $('#crumb').textContent = labels[state.view]; $('#role-badge').textContent = state.data.user.owner?'OWNER':state.data.user.manager ? 'MANAGER' : 'STAFF'; $('#avatar').textContent = initials(state.data.user.name) || 'A'; $('#nav-count').textContent = toBuy().length;
-  $('#role-badge').disabled = !state.data.user.manager;
-  document.querySelectorAll('[data-view=employees]').forEach(el=>el.hidden=!state.data.user.manager)
-  if(state.view==='employees'&&!state.data.user.manager)state.view='overview'
+  $('#crumb').textContent = labels[state.view]; $('#role-badge').textContent = state.data.user.role==='Inventory coordinator'?'COORDINATOR':state.data.user.role.toUpperCase(); $('#avatar').textContent = initials(state.data.user.name) || 'A'; $('#nav-count').textContent = toBuy().length;
+  $('#role-badge').disabled = !can('staff');
+  document.querySelectorAll('[data-view=employees]').forEach(el=>el.hidden=!can('staff'))
+  if(state.view==='employees'&&!can('staff'))state.view='overview'
   document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('active',el.dataset.view===state.view));
   $('#main').innerHTML = ({ settings, overview, catalog, purchasing, employees })[state.view]();
 }
@@ -235,13 +237,17 @@ async function loadEmployees(){
   const list=$('.team-list')
   if(!list)return
   try{
-    const {members,mail}=await api('/api/team')
+    const {members,mail}=directory=await api('/api/team')
     if(!list.isConnected)return
     const owner=state.data.user.owner
     $('#new-person').onclick=()=>editEmployee()
     list.innerHTML='<div class="team-head"><b>'+members.filter(m=>m.active).length+' enabled</b> · '+(mail?'Invitations available':'Check email setup in Cloudflare')+'</div>'+
-      members.map((m,i)=>`<div class="person"><span class="monogram">${safe(initials(m.name))}</span><div class="person-name"><strong>${safe(m.name)}</strong><small>${safe(m.email)}</small></div><div>${safe(m.role)}${m.shopping?' · Shopping':''}<small class="${m.active?'enabled':''}">${m.active?'Enabled':'Disabled'}</small></div>${(m.role==='Owner'&&(!owner||!mail||m.email===state.data.user.email))||(!owner&&m.role==='Manager')?'<small class="protected">Protected</small>':'<button class="button outline small" data-person="'+i+'">Manage</button>'}</div>`).join('')+
+      members.map((m,i)=>`<div class="person"><span class="monogram">${safe(initials(m.name))}</span><div class="person-name"><strong>${safe(m.name)}</strong><small>${safe(m.email)}</small></div><div>${safe(m.role)}${m.grants&&Object.keys(directory.labels).some(k=>m.grants.includes(k)!==directory.presets[m.role].includes(k))?' · Custom':''}<small class="${m.active?'enabled':''}">${m.active?'Enabled':'Disabled'}</small></div>${(m.role==='Owner'&&(!owner||!mail||m.email===state.data.user.email))||(!owner&&!m.standard)?'<small class="protected">Protected</small>':'<button class="button outline small" data-person="'+i+'">Manage</button>'}</div>`).join('')+
       '<p class="team-head">Enabled staff can sign in after confirming their email. Disabling access preserves their reservations and stock history.</p>'
+    if(owner){
+      list.querySelector('.team-head').insertAdjacentHTML('beforeend','<button class="button outline small audit-link">Activity log</button>')
+      $('.audit-link').onclick=activityLog
+    }
     list.querySelectorAll('[data-person]').forEach(btn=>btn.onclick=()=>editEmployee(members[Number(btn.dataset.person)],mail))
   }catch(err){list.textContent=err.message}
 }
@@ -258,16 +264,25 @@ function editEmployee(m,mail){
   modal(m?'Manage employee':'Add employee',
     field('Name','display',m?.name||'','required maxlength="60"')+
     field('Work email','work',m?.email||'','type="email" required maxlength="240" '+(m?'readonly':''))+
-    selectField('Role','job',state.data.user.owner?['Stylist','Manager']:['Stylist'],role)+
-    (state.data.user.owner?`<label class="grant"><input type="checkbox" name="shopping" ${m?.shopping?'checked':''}> Shopping access for stylist or apprentice</label><small>Can edit the shared basket and receive stock by receipt. Managers already have access.</small>`:'')+
-    '<p class="modal-hint">Stylists see everyone’s reservation names and quantities. Only their own notes are visible. Managers also edit stock and manage stylists.</p>'+
-    (m?'<div class="team-tools">'+button('toggle',m.active?'Disable access':'Enable access')+button('activity','Stock activity')+(mail&&m.active?button('invite','Send invitation')+button('reset','Reset password'):'')+'</div><div id="history"></div>':'<p>Save first. Then open Manage to send an invitation if email is configured.</p>'),
+    selectField('Role preset','job',state.data.user.owner?Object.keys(directory.presets):['Stylist'],role)+
+    '<p class="modal-hint">Everyone can view stock, shopping suggestions and reservations with stylist names. Private notes stay with the stylist unless access to all reservations is granted.</p>'+
+    (state.data.user.owner?`<fieldset class="rights"><legend>Permissions</legend><small>Changing the preset resets these choices. Confirming receipts requires basket access.</small>${Object.entries(directory.labels).map(([key,label])=>`<label class="grant"><input type="checkbox" name="grant" value="${key}">${safe(label)}</label>`).join('')}</fieldset>`:'')+
+    (m?'<div class="team-tools">'+button('toggle',m.active?'Disable access':'Enable access')+(can('history')?button('activity','Stock activity'):'')+(mail&&m.active?button('invite','Send invitation')+button('reset','Reset password'):'')+'</div><div id="history"></div>':'<p>Save first. Then open Manage to send an invitation if email is configured.</p>'),
     async f=>{
-      await postTeam({action:m?'save':'add',name:f.get('display'),email:f.get('work'),role:f.get('job'),...(state.data.user.owner?{shopping:f.has('shopping')}:{})})
+      await postTeam({action:m?'save':'add',name:f.get('display'),email:f.get('work'),role:f.get('job'),revision:m?.revision||'',...(state.data.user.owner?{grants:f.getAll('grant')}:{})})
       toast(m?'Employee updated.':'Access enabled. No email sent yet.')
     },m?'Save changes':'Enable access')
+  if(state.data.user.owner){
+    const job=$('#f-job'),boxes=[...document.querySelectorAll('.rights input')]
+    const apply=keys=>boxes.forEach(el=>el.checked=keys.includes(el.value))
+    apply(m?.grants||directory.presets[role])
+    job.onchange=()=>apply(directory.presets[job.value])
+    const basket=$('.rights [value=basket]'),receipt=$('.rights [value=receipt]')
+    basket.onchange=()=>{if(!basket.checked)receipt.checked=false}
+    receipt.onchange=()=>{if(receipt.checked)basket.checked=true}
+  }
   if(!m)return
-  $('#activity').onclick=async()=>{
+  if($('#activity'))$('#activity').onclick=async()=>{
     try{
       const {results}=await postTeam({action:'activity',email:m.email})
       if($('#history'))$('#history').innerHTML='<h3>Last 20 stock changes</h3>'+ (results.map(r=>`<p>${safe(new Date(r.created_at).toLocaleDateString())} · ${safe(r.kind)} · ${safe(r.qty)} · ${safe(r.name)} ${safe(r.variant)}</p>`).join('')||'No stock changes yet.')
@@ -279,7 +294,7 @@ function editEmployee(m,mail){
       if(!confirm(btn.textContent+' for '+m.email+'?'))return
       btn.disabled=true
       try{
-        await postTeam({email:m.email,action:key==='toggle'?(m.active?'disable':'enable'):key})
+        await postTeam({email:m.email,revision:m.revision||'',action:key==='toggle'?(m.active?'disable':'enable'):key})
         closeModal();toast(key==='toggle'?'Access updated.':'Request accepted. Check the recipient’s inbox and spam folder.');await refresh()
       }catch(err){btn.disabled=false;fail(err)}
     }
@@ -292,18 +307,37 @@ function weekEnd(){
  d.setUTCDate(d.getUTCDate()+6)
  return d.toISOString().slice(0,10)
 }
+function setupLedger(){
+ if(!$('#period'))return
+ const money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
+ const period=$('#period'),totals=$('#totals')
+ period.onchange=async()=>{
+   const month=period.value
+   totals.textContent='Loading…'
+   try{
+    const records=await api('/api/receipts?month='+encodeURIComponent(month))
+    if(period.value!==month)return
+    const sum=store=>money(records.reduce((n,r)=>n+(!store||r.store===store?r.cents:0),0))
+    totals.innerHTML='<h2>'+sum()+'</h2><p>SalonCentric '+sum('SalonCentric')+' · Armstrong McCall '+sum('Armstrong McCall')+'</p>Only confirmed receipts appear here.'+records.map(r=>'<p>'+safe(r.date)+' · '+safe(r.store)+' #'+safe(r.ref)+' · '+money(r.cents)+'</p>').join('')
+   }catch(e){totals.textContent=e.message}
+ }
+ $('.ledger').ontoggle=()=>{if($('.ledger')?.open)period.onchange()}
+
+}
 function purchasing(){
- if(!state.data.user.shopping)return originalPurchasing()
+ const ledger=can('spending')?`<details class="panel ledger"><summary>Monthly spending</summary><input class="select" aria-label="Spending month" type="month" id="period" value="${localDay().slice(0,7)}"><div id="totals"></div></details>`:''
+ if(ledger)queueMicrotask(setupLedger)
+ if(!state.data.user.shopping)return ledger+originalPurchasing()
  queueMicrotask(setupShopping)
- return header('Weekly shopping','Check a product to adjust its quantity. Your team shares this basket. Stock changes when you confirm receipt.')+
+ return header('Weekly shopping',!can('basket')?'Assign suppliers and view the shared basket.':!can('receipt')?'Check items for the team. Someone with receiving access can confirm delivery.':'Check a product to adjust its quantity. Your team shares this basket. Stock changes when you confirm receipt.')+
  `<section class="shopping">
- <div class="shop-actions"><button class="button outline small" id="scan-buy">Scan barcode</button><button class="button outline small" id="scan-slip">Read receipt</button>${state.data.user.manager?'<button class="button outline small" id="stock-log">Inventory history</button>':''}</div><small id="sync-status" role="status">Connecting…</small>
- <details ${state.data.user.manager?'':'hidden'} class="panel ledger"><summary>Monthly spending</summary><input class="select" aria-label="Spending month" type="month" id="period" value="${localDay().slice(0,7)}"><div id="totals"></div></details>
+ <div class="shop-actions"><button class="button outline small" id="scan-buy">Scan barcode</button><button class="button outline small" id="scan-slip" ${can('basket')?'':'hidden'}>Read receipt</button>${can('history')?'<button class="button outline small" id="stock-log">Inventory history</button>':''}</div><small id="sync-status" role="status">Connecting…</small>
+ ${ledger}
  <div class="toolbar"><label>Include reservations through <input type="date" class="select" id="through" value="${weekEnd()}"></label>
  <input class="search" type="search" id="find-buy" placeholder="Search brand or shade" aria-label="Search shopping list">
  <select class="select" id="supplier" aria-label="Filter supplier"><option value="">All suppliers</option><option>SalonCentric</option><option>Armstrong McCall</option><option>Unassigned</option></select><select class="select" id="scope" aria-label="Show products"><option value="buy">Suggested purchases</option><option value="urgent">Reservation shortages</option><option value="cart">Checked items</option><option value="all">All products</option></select></div>
- <p>Review receipt includes checked items for the selected supplier, even when hidden by search. Includes earlier open reservations. Suggested quantities refill to target when available stock reaches the reorder point. Overview and CSV include all dates.</p>
- <div class="basket"><span id="basket-count" aria-live="polite"></span><button id="review" class="button dark small">Review receipt</button></div>
+ <p>${can("receipt")?"Review includes all checked items for this supplier, even when hidden by search. ":""}Includes earlier open reservations. Suggested quantities refill to target when available stock reaches the reorder point. Overview and CSV include all dates.</p>
+ <div class="basket"><span id="basket-count" aria-live="polite"></span><button id="review" ${can('receipt')?'':'hidden'} class="button dark small">Review receipt</button></div>
  <div id="shopping-lines"></div><details><summary>All dates · Copy or download</summary>${originalPurchasing()}</details></section>`
 }
 function setupShopping(){
@@ -312,7 +346,7 @@ function setupShopping(){
  let products=active(), byId=new Map(products.map(p=>[p.id,p]))
  let cart=new Map()
  const shared=!!state.data.user.shopping
- const manager=state.data.user.manager
+ const manager=can('suppliers'),permissions=JSON.stringify(state.data.user.permissions)
  let draft={},rev=null,suppliers=new Map(),busy=false,pending=new Map(),timer,waiting=false
  const status=$('#sync-status')
  function apply(data){
@@ -333,7 +367,7 @@ function setupShopping(){
          const fresh=await api('/api/state')
          if(!root.isConnected||busy||pending.size||start!==rev||$('.modal'))return
          state.data=fresh
-         if(!fresh.user.shopping||fresh.user.manager!==manager){render();return}
+         if(!fresh.user.shopping||JSON.stringify(fresh.user.permissions)!==permissions){render();return}
          products=active();byId=new Map(products.map(p=>[p.id,p]))
          $('#nav-count').textContent=toBuy().length
        }
@@ -385,7 +419,7 @@ function setupShopping(){
    clearTimeout(timer)
    timer=setTimeout(()=>save(),250)
  }
- const money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
+
  const title=p=>[p.brand,p.name,p.variant].filter(Boolean).join(' · ')
  function update(){
    const count=[...cart.values()].reduce((sum,q)=>sum+q,0)
@@ -413,9 +447,9 @@ function setupShopping(){
     last=group
     const checked=cart.has(p.id), amount=cart.get(p.id)||Math.min(100000,q||1)
     return heading+`<div class="pick">
-    <label><input type="checkbox" data-pick="${safe(p.id)}" ${checked?'checked':''}><span><b>${safe(p.name)} ${safe(p.variant)}</b><small>${p.on_hand} on shelf · ${held} held · ${q} suggested ${safe(p.unit)}${p.sample===2?' · Verify count':''}</small></span></label>
+    <label><input type="checkbox" ${shared&&!can('basket')?'disabled':''} data-pick="${safe(p.id)}" ${checked?'checked':''}><span><b>${safe(p.name)} ${safe(p.variant)}</b><small>${p.on_hand} on shelf · ${held} held · ${q} suggested ${safe(p.unit)}${p.sample===2?' · Verify count':''}</small></span></label>
     ${manager?`<select class="select vendor" data-vendor="${safe(p.id)}" aria-label="Supplier for ${safe(title(p))}">${['Unassigned','SalonCentric','Armstrong McCall'].map(v=>'<option '+(source(p.id)===v?'selected':'')+'>'+v+'</option>').join('')}</select>`:'<small>'+source(p.id)+'</small>'}
-    <div class="pick-tools">
+    <div class="pick-tools" ${shared&&!can('basket')?'hidden':''}>
     <div><span>Purchasing</span><div class="stepper">
     <button type="button" data-step="-1" aria-label="Buy one fewer ${safe(title(p))}" ${!checked||amount<=1?'disabled':''}>−</button>
     <input type="number" inputmode="numeric" required min="1" max="100000" step="1" value="${amount}" ${checked?'':'disabled'} aria-label="Purchasing ${safe(title(p))}">
@@ -480,24 +514,12 @@ function setupShopping(){
      toast('Stock and spending recorded.')
    },'Confirm & add stock')
  }
- const period=$('#period'),totals=$('#totals')
- period.onchange=async()=>{
-   const month=period.value
-   totals.textContent='Loading…'
-   try{
-    const records=await api('/api/receipts?month='+encodeURIComponent(month))
-    if(period.value!==month)return
-    const sum=store=>money(records.reduce((n,r)=>n+(!store||r.store===store?r.cents:0),0))
-    totals.innerHTML='<h2>'+sum()+'</h2><p>SalonCentric '+sum('SalonCentric')+' · Armstrong McCall '+sum('Armstrong McCall')+'</p>Only confirmed receipts appear here.'+records.map(r=>'<p>'+safe(r.date)+' · '+safe(r.store)+' #'+safe(r.ref)+' · '+money(r.cents)+'</p>').join('')
-   }catch(e){totals.textContent=e.message}
- }
- $('.ledger').ontoggle=()=>{if($('.ledger')?.open)period.onchange()}
  if(!shared){draw();return}
  $('#review').disabled=true
  $('#scan-slip').disabled=true
  $('#scan-buy').onclick=()=>scanCode(code=>{$('#supplier').value='';$('#scope').value='all';$('#find-buy').value=code;draw()})
  $('#scan-slip').onclick=()=>receiptScan({products,cart,queue,draw,remember:r=>{draft={date:r.date,total:r.total,ref:r.ref,store:r.store};$('#supplier').value='';$('#find-buy').value='';$('#scope').value='cart'}})
- if(manager)$('#stock-log').onclick=()=>stockHistory()
+ if(can('history'))$('#stock-log').onclick=()=>stockHistory()
  sync(true)
  const poll=setInterval(()=>{if(!root.isConnected)clearInterval(poll);else sync()},6000)
 }
@@ -640,3 +662,20 @@ document.addEventListener('change',async e=>{
  }catch{toast('Try a clearer photo or enter the number manually.')}
  finally{save.disabled=false}
 })
+async function activityLog(){
+ modal('Activity log','<div id="events" aria-live="polite"></div><button type="button" class="button outline small" id="older">Show older entries</button>',async()=>{},'Done',false)
+ const events=$('#events'),older=$('#older')
+ let offset=0
+ older.onclick=async()=>{
+   older.disabled=true
+   older.textContent='Loading…'
+   try{
+     const {rows,more}=await api('/api/audit?offset='+offset)
+     events.insertAdjacentHTML('beforeend',rows.map(row=>`<article><small>${safe(new Date(row.at).toLocaleString())} · ${safe(row.actor)}</small><p>${safe(row.detail)}</p></article>`).join('')||'<p>No activity yet.</p>')
+     offset+=rows.length
+     older.hidden=!more
+   }catch(err){fail(err)}
+   finally{older.disabled=false;older.textContent='Show older entries'}
+ }
+ older.click()
+}

@@ -1,16 +1,16 @@
 import {shop,readShop,checkout,history} from './shop.js'
-import {access,team} from './team.js'
+import {access,team,grants,audit} from './team.js'
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 function s(value, max = 120) { return String(value ?? '').trim().slice(0, max); }
 function quantity(value, max = 100000) { const n = Number(value); return Number.isInteger(n) && n >= 0 && n <= max ? n : null; }
 function error(message, status = 400) { return json({ error: message }, status); }
 async function bodyOf(request) { try { return await request.json(); } catch { return null; } }
-async function state(db, email, displayName, accountName, preferredName, isManager, isOwner, shopping) {
+async function state(db, email, displayName, accountName, preferredName, isManager, isOwner, shopping, permissions, role) {
   const [products, reservations] = await Promise.all([
     db.prepare(`SELECT p.*, COALESCE((SELECT SUM(r.qty) FROM reservations r WHERE r.product_id = p.id AND r.status = 'active'), 0) AS reserved FROM products p ORDER BY p.status DESC, p.brand, p.name, p.variant`).all(),
     db.prepare(`SELECT r.*, p.brand, p.name AS product_name, p.variant, p.category, p.unit FROM reservations r JOIN products p ON p.id = r.product_id WHERE r.status = 'active' ORDER BY r.service_date, r.created_at`).all()
   ]);
-  return json({ user: { email, name: displayName, accountName, preferredName, manager: isManager, owner: isOwner, shopping }, products: products.results, reservations: isManager ? reservations.results : reservations.results.map(r=>r.stylist_email===email?r:{...r,stylist_email:'',note:''}) });
+  return json({ user: { email, name: displayName, accountName, preferredName, manager: isManager, owner: isOwner, shopping, permissions, role }, products: products.results, reservations: isManager ? reservations.results : reservations.results.map(r=>r.stylist_email===email?r:{...r,stylist_email:'',note:''}) });
 }
 function csvCell(value) {
   let cell = String(value ?? '');
@@ -146,18 +146,20 @@ async function route(request, env) {
 
   if(url.pathname==='/api/team')return team(request,env,member)
   const isOwner=member.role==='Owner'
-  const isManager=isOwner||member.role==='Manager'
+  const permissions=grants(member),can=k=>permissions.includes(k),isManager=can('oversee')
   const accountName=member.name||email.split('@')[0]
   const profile = await env.DB.prepare('SELECT preferred_name FROM profiles WHERE email=?').bind(email).first();
   const preferredName = profile?.preferred_name || '';
   const name = preferredName || accountName;
   const db = env.DB;
   const path = url.pathname;
-  const shopping=isManager||member.shopping===true
-  if(path==='/api/shop')return shopping?shop(request,db,isManager):error('Shopping access required.',403)
-  if(path==='/api/history')return isManager?history(db,url):error('Managers only.',403)
-  if(path==='/api/receipts')return (isManager||(shopping&&request.method==='POST'))?receipts(request,db,email,!isManager):error('Managers only.',403)
-  if (request.method === 'GET' && path === '/api/state') return state(db, email, name, accountName, preferredName, isManager, isOwner, shopping);
+  const shopping=can('basket')||can('suppliers')
+  const denied=()=>error('Permission required.',403)
+  if(path==='/api/audit')return isOwner&&request.method==='GET'?audit(db,url):denied()
+  if(path==='/api/shop')return shopping?shop(request,db,can('suppliers'),can('basket')):denied()
+  if(path==='/api/history')return can('history')?history(db,url):denied()
+  if(path==='/api/receipts')return can(request.method==='GET'?'spending':'receipt')?receipts(request,db,email,!isOwner):denied()
+  if (request.method === 'GET' && path === '/api/state') return state(db, email, name, accountName, preferredName, isManager, isOwner, shopping, permissions, member.role);
   if (request.method === 'PUT' && path === '/api/profile') {
     const body = await bodyOf(request);
     if (typeof body?.preferredName !== 'string') return error('Enter a preferred name or leave it blank to use your account name.');
@@ -180,7 +182,7 @@ async function route(request, env) {
     return new Response(object.body, { headers: { 'Content-Type': object.httpMetadata?.contentType || 'image/jpeg', 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' } });
   }
   if (request.method === 'POST' && path === '/api/products') {
-    if (!isManager) return error('Only managers can add products.', 403);
+    if (!can('products'))return denied()
     const b = await bodyOf(request); if (!b) return error('Invalid product.');
     const draft = Boolean(b.draft);
     const brand = s(b.brand), productName = s(b.name), variant = s(b.variant), category = s(b.category) || 'Other', unit = s(b.unit) || 'unit', sku = s(b.sku, 80);
@@ -196,7 +198,7 @@ async function route(request, env) {
   }
   const productMatch = path.match(/^\/api\/products\/([^/]+)(?:\/(receive|photo|count))?$/);
   if (productMatch) {
-    if (!isManager) return error('Only managers can change products.', 403);
+    if (!can(['count','receive'].includes(productMatch[2])?productMatch[2]:'products'))return denied()
     const [, id, action] = productMatch;
     const product = await db.prepare('SELECT * FROM products WHERE id = ?').bind(id).first();
     if (!product) return error('Product not found.', 404);
@@ -244,6 +246,7 @@ async function route(request, env) {
     }
   }
   if (request.method === 'POST' && path === '/api/reservations') {
+    if(!can('reserve'))return denied()
     const b = await bodyOf(request), qty = quantity(b?.qty);
     const serviceDate = s(b?.serviceDate, 10), serviceType = s(b?.serviceType, 80), note = s(b?.note, 180);
     if (!qty || !/^\d{4}-\d{2}-\d{2}$/.test(serviceDate) || !serviceType) return error('Choose a date, service, and positive quantity.');
@@ -258,6 +261,7 @@ async function route(request, env) {
     const [, id, action] = resMatch;
     const reservation = await db.prepare('SELECT * FROM reservations WHERE id = ?').bind(id).first();
     if (!reservation || reservation.status !== 'active') return error('Reservation no longer active.', 409);
+    if (!isManager && !can('reserve'))return denied()
     if (!isManager && reservation.stylist_email !== email) return error('You can only change your own reservation.', 403);
     const now = new Date().toISOString();
     if (action === 'cancel') {
@@ -277,7 +281,7 @@ async function route(request, env) {
     return json({ ok: true });
   }
   if (request.method === 'DELETE' && path === '/api/samples') {
-    if (!isManager) return error('Only managers can clear samples.', 403);
+    if (!can('samples'))return denied()
     const rows = await db.prepare('SELECT id, photo_key FROM products WHERE sample=1').all();
     const ids = rows.results.map(p => p.id);
     if (ids.length) {

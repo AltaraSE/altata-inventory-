@@ -12,7 +12,7 @@ function setup(t){
   function wrap(args){return {execute:()=>stmt.run(...args),first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:stmt.run(...args)}),bind:(...args)=>wrap(args)}}
   return wrap([])
  }}}
- env.DB.batch=async list=>{db.exec("BEGIN");try{list.forEach(s=>s.execute());db.exec("COMMIT")}catch(e){db.exec("ROLLBACK");throw e}};const sent=[]
+ env.DB.batch=async list=>{db.exec("BEGIN");try{const out=list.map(s=>({meta:s.execute()}));db.exec("COMMIT");return out}catch(e){db.exec("ROLLBACK");throw e}};const sent=[]
  t.mock.method(globalThis,'fetch',async (url,init)=>{
   if(url.includes('/invite?')||url.includes('/recover?')){sent.push([url,JSON.parse(init.body).email]);return Response.json({})}
   return Response.json({email:init.headers.Authorization.slice(7)+'@test.com',email_confirmed_at:'today'})
@@ -96,4 +96,27 @@ test('delegated shopping, protected spending, collisions, checkout, revocation a
  await call('eric',{...staff,action:'save',shopping:false})
  assert.equal((await basket('ryan')).status,403)
  assert.equal((await call('ryan',receipt,'receipts')).status,403)
+})
+
+test('apprentice, owner log, restricted managers and stale changes',async t=>{
+ const {call,db}=setup(t)
+ db.exec("INSERT INTO products(id,name,brand,category,unit,created_at,updated_at) VALUES('p','Color','A','color','tube','','')")
+ const staff={name:'Sam',email:'sam@test.com',role:'Apprentice'}
+ assert.equal((await call('selena',{...staff,action:'add'})).status,200)
+ const use=(path,b)=>call('sam',b,path)
+ assert.equal((await use('products/p/count',{qty:2})).status,200)
+ for(const path of ['receipts?month=2026-12','history','audit','team','backup.zip'])assert.equal((await use(path)).status,403)
+ const {rev}=await(await use('shop',{changes:[['p',1]],rev:'empty'})).json()
+ assert.equal((await use('receipts',{rev,store:'SalonCentric',ref:'R7',date:'2026-12-18',cents:300,items:[{id:'p',stock:2,qty:1}]})).status,200)
+ const log=await(await call('eric',null,'audit')).json()
+ assert.equal(log.rows.length,3)
+ assert.ok(log.rows.some(r=>r.actor===staff.email&&r.detail.includes('#R7')))
+ assert.ok(log.rows.some(r=>r.actor==='selena@test.com'&&r.detail.includes('Apprentice')))
+ const change={...staff,action:'save',role:'Manager',grants:['basket','staff'],revision:(await(await call('eric')).json()).members.at(-1).revision}
+ assert.equal((await call('eric',change)).status,200)
+ assert.equal((await call('selena',change)).status,409)
+ for(const path of ['receipts','products/p/count','reservations','products','products/p/receive'])assert.equal((await use(path,{})).status,403)
+ assert.equal((await use('team',{action:'add',name:'A',email:'a@test.com',role:'Stylist',grants:['staff']})).status,403)
+ assert.equal((await call('eric',{...change,revision:undefined,grants:['owner']})).status,400)
+ assert.equal((await use('audit')).status,403)
 })

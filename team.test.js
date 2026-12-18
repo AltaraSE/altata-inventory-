@@ -9,10 +9,10 @@ function setup(t){
  db.exec(fs.readFileSync('schema.sql','utf8'))
  const env={OWNER_EMAIL:'eric@test.com',CO_OWNER_EMAIL:'selena@test.com',AUTH_KEY:'public',AUTH_ADMIN_KEY:'admin',TEAM_URL:origin,AUTH_URL:'https://test.supabase.co',DB:{prepare(sql){
   const stmt=db.prepare(sql)
-  function wrap(args){return {first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:stmt.run(...args)}),bind:(...args)=>wrap(args)}}
+  function wrap(args){return {execute:()=>stmt.run(...args),first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:stmt.run(...args)}),bind:(...args)=>wrap(args)}}
   return wrap([])
  }}}
- const sent=[]
+ env.DB.batch=async list=>{db.exec("BEGIN");try{const out=list.map(s=>({meta:s.execute()}));db.exec("COMMIT");return out}catch(e){db.exec("ROLLBACK");throw e}};const sent=[]
  t.mock.method(globalThis,'fetch',async (url,init)=>{
   if(url.includes('/invite?')||url.includes('/recover?')){sent.push([url,JSON.parse(init.body).email]);return Response.json({})}
   return Response.json({email:init.headers.Authorization.slice(7)+'@test.com',email_confirmed_at:'today'})
