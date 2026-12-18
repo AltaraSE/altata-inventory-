@@ -2,10 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#201d1c">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f5ef">
   <meta name="description" content="Altara's private inventory workspace for products, reservations, and weekly purchasing.">
   <title>Inventory · Altara</title>
+  <link rel="manifest" href="/altara.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/altara-180.png">
+  <link rel="icon" href="/altara-192.png">
+  <meta name="apple-mobile-web-app-title" content="Altara">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <script src="/install.js" defer></script>
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
 </head>
@@ -25,10 +31,15 @@
 
     <div class="main-column">
       <header class="topbar"><div class="mobile-brand">ALTARA <span>/ INVENTORY</span></div><div class="topbar-left">INVENTORY <span class="top-sep">/</span> <span id="crumb">OVERVIEW</span></div><div class="topbar-right"><button id="profile-button" class="profile-button" data-action="profile">My name</button><button id="role-badge" class="role-badge" data-action="roles" title="Employees">Loading</button><span id="avatar" class="avatar">A</span></div></header>
+      <section id="get-altara" hidden aria-label="Install Altara" style="background:#f9f5ef;padding:16px 20px;border-bottom:1px solid #ded3c9">
+        <div style="display:flex;align-items:center;gap:12px"><img src="/altara-180.png" width="50" height="50" alt=""><strong>Add Altara to your Home Screen</strong></div>
+        <p id="steps" style="font-size:15px;line-height:1.55" aria-live="polite"></p>
+        <button id="install-now" class="button dark small" hidden>Install Altara</button> <button id="later" class="button outline small">Maybe later</button>
+      </section>
       <main id="main" tabindex="-1">
         <div class="loading"><div class="spinner"></div><p>Opening inventory…</p></div>
       </main>
-      <footer class="footer">ALTARA <span>·</span> A calmer way to keep the shelves ready.</footer>
+      <footer class="footer">ALTARA <span>·</span> A calmer way to keep the shelves ready.</footer><button style="margin:16px auto 100px" hidden id="install-help" class="text-link">Add to Home Screen</button>
     </div>
     <nav class="mobile-nav" aria-label="Main navigation"><button class="active" data-view="overview"><span>◫</span>Overview</button><button data-view="catalog"><span>▦</span>Products</button><button data-view="purchasing"><span>≋</span>Purchase</button><button hidden data-view="employees"><span>♙</span>Employees</button></nav>
   </div>
