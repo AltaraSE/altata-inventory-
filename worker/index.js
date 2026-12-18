@@ -1,15 +1,16 @@
+import {shop,readShop,checkout,history} from './shop.js'
 import {access,team} from './team.js'
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 function s(value, max = 120) { return String(value ?? '').trim().slice(0, max); }
 function quantity(value, max = 100000) { const n = Number(value); return Number.isInteger(n) && n >= 0 && n <= max ? n : null; }
 function error(message, status = 400) { return json({ error: message }, status); }
 async function bodyOf(request) { try { return await request.json(); } catch { return null; } }
-async function state(db, email, displayName, accountName, preferredName, isManager, isOwner) {
+async function state(db, email, displayName, accountName, preferredName, isManager, isOwner, shopping) {
   const [products, reservations] = await Promise.all([
     db.prepare(`SELECT p.*, COALESCE((SELECT SUM(r.qty) FROM reservations r WHERE r.product_id = p.id AND r.status = 'active'), 0) AS reserved FROM products p ORDER BY p.status DESC, p.brand, p.name, p.variant`).all(),
     db.prepare(`SELECT r.*, p.brand, p.name AS product_name, p.variant, p.category, p.unit FROM reservations r JOIN products p ON p.id = r.product_id WHERE r.status = 'active' ORDER BY r.service_date, r.created_at`).all()
   ]);
-  return json({ user: { email, name: displayName, accountName, preferredName, manager: isManager, owner: isOwner }, products: products.results, reservations: isManager ? reservations.results : reservations.results.map(r=>r.stylist_email===email?r:{...r,stylist_email:'',note:''}) });
+  return json({ user: { email, name: displayName, accountName, preferredName, manager: isManager, owner: isOwner, shopping }, products: products.results, reservations: isManager ? reservations.results : reservations.results.map(r=>r.stylist_email===email?r:{...r,stylist_email:'',note:''}) });
 }
 function csvCell(value) {
   let cell = String(value ?? '');
@@ -152,8 +153,11 @@ async function route(request, env) {
   const name = preferredName || accountName;
   const db = env.DB;
   const path = url.pathname;
-  if(path==='/api/receipts')return isManager?receipts(request,db,email):error('Managers only.',403)
-  if (request.method === 'GET' && path === '/api/state') return state(db, email, name, accountName, preferredName, isManager, isOwner);
+  const shopping=isManager||member.shopping===true
+  if(path==='/api/shop')return shopping?shop(request,db,isManager):error('Shopping access required.',403)
+  if(path==='/api/history')return isManager?history(db,url):error('Managers only.',403)
+  if(path==='/api/receipts')return (isManager||(shopping&&request.method==='POST'))?receipts(request,db,email,!isManager):error('Managers only.',403)
+  if (request.method === 'GET' && path === '/api/state') return state(db, email, name, accountName, preferredName, isManager, isOwner, shopping);
   if (request.method === 'PUT' && path === '/api/profile') {
     const body = await bodyOf(request);
     if (typeof body?.preferredName !== 'string') return error('Enter a preferred name or leave it blank to use your account name.');
@@ -257,7 +261,10 @@ async function route(request, env) {
     if (!isManager && reservation.stylist_email !== email) return error('You can only change your own reservation.', 403);
     const now = new Date().toISOString();
     if (action === 'cancel') {
-      await db.prepare("UPDATE reservations SET status='cancelled', updated_at=? WHERE id=? AND status='active'").bind(now, id).run();
+      await db.batch([
+        db.prepare("INSERT OR IGNORE INTO settings(key,value) SELECT ?,? FROM reservations WHERE id=? AND status='active'").bind('cancel:'+id,email,id),
+        db.prepare("UPDATE reservations SET status='cancelled', updated_at=? WHERE id=? AND status='active'").bind(now,id)
+      ]);
       return json({ ok: true });
     }
     const token = crypto.randomUUID();
@@ -339,7 +346,7 @@ async function authenticate(req, env, next) {
   return login?cookie(token,3600):next(email,member)
 }
 
-async function receipts(req,db,email){
+async function receipts(req,db,email,limited){
   if(req.method==='GET'){
     const month=new URL(req.url).searchParams.get('month')
     if(!/^\d{4}-\d{2}$/.test(month))return error('Choose a month.')
@@ -356,6 +363,8 @@ async function receipts(req,db,email){
     if(typeof item?.id!=='string'||!item.id||item.id.length>160||ids.has(item.id)||!Number.isInteger(item.qty)||!quantity(item.qty))return error('Check product quantities.')
     ids.add(item.id)
   }
+  const snapshot=await readShop(db)
+  if((limited&&!snapshot.raw)||(snapshot.raw && (b.rev!==snapshot.data.rev||b.items.some(x=>!snapshot.data.items.some(([id])=>id===x.id)))))return error('Basket changed. Close and refresh before receiving.',409)
   const ref=b.ref.toUpperCase(), key=['receipt',b.date,b.store,ref].join(':')
   const items=b.items.map(({id,qty})=>({id,qty})), lines=JSON.stringify(items), now=new Date().toISOString()
   const record=JSON.stringify({store:b.store,date:b.date,ref,cents:b.cents,items,email,now})
@@ -364,6 +373,7 @@ async function receipts(req,db,email){
   if(b.items.some(x=>!Number.isInteger(x.stock)))return error('Refresh stock first.')
   try{
     await db.batch([
+      ...(snapshot.raw?[checkout(db,snapshot,b.items)]:[]),
       db.prepare(`INSERT INTO settings(key,value) SELECT ?, CASE WHEN count(*)=? THEN ? ELSE NULL END
         FROM json_each(?) j JOIN products p ON p.id=json_extract(j.value,'$.id')
         WHERE p.status='active' AND p.on_hand=json_extract(j.value,'$.stock')`).bind(key,items.length,record,checked),
@@ -375,7 +385,7 @@ async function receipts(req,db,email){
     return json({ok:true})
   }catch(e){
     if((await db.prepare('SELECT key FROM settings WHERE key=?').bind(key).first()))return error('Receipt already recorded. Check monthly spending before continuing.',409)
-    if(String(e).includes('NOT NULL'))return error('Stock changed. Reload and review quantities.',409)
+    if(String(e).includes('NOT NULL'))return error('Stock or basket changed. Reload and review quantities.',409)
     throw e
   }
 }

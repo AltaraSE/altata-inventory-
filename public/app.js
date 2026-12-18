@@ -18,7 +18,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { ...(options.headers || {}), ...(options.body && typeof options.body === 'string' ? { 'Content-Type':'application/json' } : {}) }, cache:'no-store' });
   const result = await response.json().catch(() => ({}));
   if ([401,403].includes(response.status)&&state.data&&path==='/api/state')location.reload();
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(result.error || `Request failed (${response.status})`),{status:response.status});
   return result;
 }
 async function refresh() { state.data = await api('/api/state'); render(); }
@@ -85,12 +85,14 @@ function catalog(){
   const groups=[...new Set(state.data.products.map(p=>p.category).filter(Boolean))].sort()
   return `<section class="shelves">${header('Products','Search by brand, shade, category or SKU.',state.data.user.manager?'<button class="button primary" data-action="add">+ Add product</button>':'')}${sampleNotice()}
   ${state.data.products.some(p=>p.sample===2)?'<div class="note-box">Photo counts are estimates. Check each flagged shade before ordering, including obscured IGORA labels.</div>':''}
-  <div class="toolbar"><div class="search-wrap"><input class="search" id="product-search" type="search" placeholder="Try IGORA 6-0" value="${safe(state.search)}" aria-label="Search products"></div>
+  <div class="shop-actions"><button class="button outline small" id="scan-catalog">Scan barcode</button>${state.data.user.manager?'<button class="button outline small" id="catalog-log">Inventory history</button>':''}</div><div class="toolbar"><div class="search-wrap"><input class="search" id="product-search" type="search" placeholder="Try IGORA 6-0" value="${safe(state.search)}" aria-label="Search products"></div>
   <select class="select" id="product-filter" aria-label="Stock filter">${options([['all','All stock'],['available','Available now'],['held','Reserved'],['attention','Needs attention'],['low','Low stock'],['out','Unavailable'],['over','Overbooked'],['draft','Photo intake']],'filter')}</select>
   <select class="select" id="category-filter" aria-label="Category">${options([['all','All categories'],...groups.map(c=>[c,c])],'category')}</select></div>
   <div id="catalog-results">${catalogResults()}</div></section>`
 }
 document.addEventListener('click',e=>{
+  if(e.target.id==='scan-catalog')return scanCode(code=>{Object.assign(state,{search:code,category:'all',filter:'all'});render()})
+  if(e.target.id==='catalog-log')return stockHistory()
   if(e.target.id!=='reset-products')return
   Object.assign(state,{search:'',filter:'all',category:'all'})
   render()
@@ -120,12 +122,12 @@ function render() {
 }
 function view(key) { state.view = key; render(); window.scrollTo({top:0,behavior:'smooth'}); }
 function closeModal() { $('#dialog-root').innerHTML = ''; document.body.style.overflow = ''; }
-function modal(title, content, onSubmit, saveLabel='Save') {
+function modal(title, content, onSubmit, saveLabel='Save',reload=true) {
   $('#dialog-root').innerHTML = `<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><div class="modal-head"><div><div class="eyebrow">ALTARA / INVENTORY</div><h2 id="dialog-title">${title}</h2></div><button class="close" type="button" aria-label="Close">×</button></div><form class="modal-body" id="modal-form">${content}<div class="modal-actions"><button class="button outline" type="button" id="modal-cancel">Cancel</button><button class="button primary" type="submit" id="modal-save">${saveLabel}</button></div></form></div></div>`;
   document.body.style.overflow='hidden';
   $('.close').onclick=closeModal; $('#modal-cancel').onclick=closeModal;
   $('.modal-backdrop').onclick=e=>{if(e.target.classList.contains('modal-backdrop'))closeModal()};
-  $('#modal-form').onsubmit=async e=>{e.preventDefault();if(state.busy)return;state.busy=true;$('#modal-save').disabled=true;try{await onSubmit(new FormData(e.target));closeModal();await refresh()}catch(err){fail(err)}finally{state.busy=false;const button=$('#modal-save');if(button)button.disabled=false}};
+  $('#modal-form').onsubmit=async e=>{e.preventDefault();if(state.busy)return;state.busy=true;$('#modal-save').disabled=true;try{await onSubmit(new FormData(e.target));closeModal();if(reload)await refresh()}catch(err){fail(err)}finally{state.busy=false;const button=$('#modal-save');if(button)button.disabled=false}};
   setTimeout(()=>$('.modal input:not([type=file]),.modal select')?.focus(),20);
 }
 function field(label, name, value='', extra='') { return `<div class="field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" value="${safe(value)}" ${extra}></div>`; }
@@ -147,6 +149,7 @@ function productModal(p=null) {
     <div class="field"><label for="product-photo">Product photo</label><input type="file" id="product-photo" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment"><small>Take a shelf or package photo; confirm the details yourself before using it for stock counts.</small></div>
     <div class="field-grid">${field('Brand','brand',p?.brand||'')}${field('Product name','name',p?.status==='draft'?'':p?.name||'')}</div>${field('Shade / variant','variant',p?.variant||'')}
     <div class="field-grid">${selectField('Category','category',categories,p?.category||'Permanent color')}${field('Size / unit','unit',p?.unit||'','placeholder="60 ml tube"')}</div>
+    <details><summary>Scan barcode into SKU</summary><input type="file" id="link-code" accept="image/*" capture="environment"><small>Check the number before saving. This replaces the SKU field.</small></details>
     <div class="field-grid">${field('SKU (optional)','sku',p?.sku||'')}${!editing?field('Opening stock','onHand',0,'type="text" inputmode="numeric" pattern="[0-9]*"'):''}</div>
     <div class="field-grid">${field('Reorder at / below','par',p?.par??2,'type="text" inputmode="numeric" pattern="[0-9]*"')}${field('Target stock','target',p?.target??5,'type="text" inputmode="numeric" pattern="[0-9]*"')}</div>`, async form => {
     const photo=form.get('photo'); const hasPhoto=photo instanceof File && photo.size>0;
@@ -237,7 +240,7 @@ async function loadEmployees(){
     const owner=state.data.user.owner
     $('#new-person').onclick=()=>editEmployee()
     list.innerHTML='<div class="team-head"><b>'+members.filter(m=>m.active).length+' enabled</b> · '+(mail?'Invitations available':'Check email setup in Cloudflare')+'</div>'+
-      members.map((m,i)=>`<div class="person"><span class="monogram">${safe(initials(m.name))}</span><div class="person-name"><strong>${safe(m.name)}</strong><small>${safe(m.email)}</small></div><div>${safe(m.role)}<small class="${m.active?'enabled':''}">${m.active?'Enabled':'Disabled'}</small></div>${(m.role==='Owner'&&(!owner||!mail||m.email===state.data.user.email))||(!owner&&m.role==='Manager')?'<small class="protected">Protected</small>':'<button class="button outline small" data-person="'+i+'">Manage</button>'}</div>`).join('')+
+      members.map((m,i)=>`<div class="person"><span class="monogram">${safe(initials(m.name))}</span><div class="person-name"><strong>${safe(m.name)}</strong><small>${safe(m.email)}</small></div><div>${safe(m.role)}${m.shopping?' · Shopping':''}<small class="${m.active?'enabled':''}">${m.active?'Enabled':'Disabled'}</small></div>${(m.role==='Owner'&&(!owner||!mail||m.email===state.data.user.email))||(!owner&&m.role==='Manager')?'<small class="protected">Protected</small>':'<button class="button outline small" data-person="'+i+'">Manage</button>'}</div>`).join('')+
       '<p class="team-head">Enabled staff can sign in after confirming their email. Disabling access preserves their reservations and stock history.</p>'
     list.querySelectorAll('[data-person]').forEach(btn=>btn.onclick=()=>editEmployee(members[Number(btn.dataset.person)],mail))
   }catch(err){list.textContent=err.message}
@@ -256,10 +259,11 @@ function editEmployee(m,mail){
     field('Name','display',m?.name||'','required maxlength="60"')+
     field('Work email','work',m?.email||'','type="email" required maxlength="240" '+(m?'readonly':''))+
     selectField('Role','job',state.data.user.owner?['Stylist','Manager']:['Stylist'],role)+
+    (state.data.user.owner?`<label class="grant"><input type="checkbox" name="shopping" ${m?.shopping?'checked':''}> Shopping access for stylist or apprentice</label><small>Can edit the shared basket and receive stock by receipt. Managers already have access.</small>`:'')+
     '<p class="modal-hint">Stylists see everyone’s reservation names and quantities. Only their own notes are visible. Managers also edit stock and manage stylists.</p>'+
     (m?'<div class="team-tools">'+button('toggle',m.active?'Disable access':'Enable access')+button('activity','Stock activity')+(mail&&m.active?button('invite','Send invitation')+button('reset','Reset password'):'')+'</div><div id="history"></div>':'<p>Save first. Then open Manage to send an invitation if email is configured.</p>'),
     async f=>{
-      await postTeam({action:m?'save':'add',name:f.get('display'),email:f.get('work'),role:f.get('job')})
+      await postTeam({action:m?'save':'add',name:f.get('display'),email:f.get('work'),role:f.get('job'),...(state.data.user.owner?{shopping:f.has('shopping')}:{})})
       toast(m?'Employee updated.':'Access enabled. No email sent yet.')
     },m?'Save changes':'Enable access')
   if(!m)return
@@ -289,35 +293,111 @@ function weekEnd(){
  return d.toISOString().slice(0,10)
 }
 function purchasing(){
- if(!state.data.user.manager)return originalPurchasing()
+ if(!state.data.user.shopping)return originalPurchasing()
  queueMicrotask(setupShopping)
- return header('Weekly shopping','Check a product to adjust its quantity. Your checklist stays in this browser. Stock changes when you confirm receipt.')+
+ return header('Weekly shopping','Check a product to adjust its quantity. Your team shares this basket. Stock changes when you confirm receipt.')+
  `<section class="shopping">
- <details class="panel ledger"><summary>Monthly spending</summary><input class="select" aria-label="Spending month" type="month" id="period" value="${localDay().slice(0,7)}"><div id="totals"></div></details>
+ <div class="shop-actions"><button class="button outline small" id="scan-buy">Scan barcode</button><button class="button outline small" id="scan-slip">Read receipt</button>${state.data.user.manager?'<button class="button outline small" id="stock-log">Inventory history</button>':''}</div><small id="sync-status" role="status">Connecting…</small>
+ <details ${state.data.user.manager?'':'hidden'} class="panel ledger"><summary>Monthly spending</summary><input class="select" aria-label="Spending month" type="month" id="period" value="${localDay().slice(0,7)}"><div id="totals"></div></details>
  <div class="toolbar"><label>Include reservations through <input type="date" class="select" id="through" value="${weekEnd()}"></label>
  <input class="search" type="search" id="find-buy" placeholder="Search brand or shade" aria-label="Search shopping list">
- <select class="select" id="scope" aria-label="Show products"><option value="buy">Suggested purchases</option><option value="urgent">Reservation shortages</option><option value="cart">Checked items</option><option value="all">All products</option></select></div>
- <p>Includes earlier open reservations. Suggested quantities refill to target when available stock reaches the reorder point. Overview and CSV include all dates.</p>
+ <select class="select" id="supplier" aria-label="Filter supplier"><option value="">All suppliers</option><option>SalonCentric</option><option>Armstrong McCall</option><option>Unassigned</option></select><select class="select" id="scope" aria-label="Show products"><option value="buy">Suggested purchases</option><option value="urgent">Reservation shortages</option><option value="cart">Checked items</option><option value="all">All products</option></select></div>
+ <p>Review receipt includes checked items for the selected supplier, even when hidden by search. Includes earlier open reservations. Suggested quantities refill to target when available stock reaches the reorder point. Overview and CSV include all dates.</p>
  <div class="basket"><span id="basket-count" aria-live="polite"></span><button id="review" class="button dark small">Review receipt</button></div>
  <div id="shopping-lines"></div><details><summary>All dates · Copy or download</summary>${originalPurchasing()}</details></section>`
 }
 function setupShopping(){
  const root=$('.shopping')
  if(!root)return
- const key='shopping-v1:'+state.data.user.email
- const products=active(), byId=new Map(products.map(p=>[p.id,p]))
+ let products=active(), byId=new Map(products.map(p=>[p.id,p]))
  let cart=new Map()
- try{cart=new Map(JSON.parse(localStorage.getItem(key)||'[]').filter(([id,q])=>byId.has(id)&&Number.isInteger(q)&&q>0))}catch{}
+ const shared=!!state.data.user.shopping
+ const manager=state.data.user.manager
+ let draft={},rev=null,suppliers=new Map(),busy=false,pending=new Map(),timer,waiting=false
+ const status=$('#sync-status')
+ function apply(data){
+   rev=data.rev
+   cart=new Map(data.items.filter(([id])=>byId.has(id)))
+   suppliers=new Map(data.suppliers)
+ }
+ async function sync(force=false){
+   if(!root.isConnected||busy||pending.size||(!force&&(document.hidden||$('.modal')||document.activeElement?.matches('#shopping-lines input[type=number]:focus'))))return
+   if(waiting)return
+   waiting=true
+   const start=rev
+   try{
+     const data=await api('/api/shop')
+     if(!root.isConnected||busy||pending.size||start!==rev||$('.modal'))return
+     if(data.rev!==rev){
+       if(rev!==null){
+         const fresh=await api('/api/state')
+         if(!root.isConnected||busy||pending.size||start!==rev||$('.modal'))return
+         state.data=fresh
+         if(!fresh.user.shopping||fresh.user.manager!==manager){render();return}
+         products=active();byId=new Map(products.map(p=>[p.id,p]))
+         $('#nav-count').textContent=toBuy().length
+       }
+       apply(data);draw()
+     }
+     status.textContent='Shared basket · Synced'
+   }catch(err){if(root.isConnected){
+     status.textContent='Could not sync. Refresh before shopping. '+err.message
+     if(err.status===403||err.status===401){clearInterval(poll);location.reload()}
+   }}finally{waiting=false}
+ }
+ async function save(extra){
+   if(busy||!rev)return
+   clearTimeout(timer)
+   busy=true
+   const changes=[...pending]
+   pending.clear()
+   status.textContent='Saving…'
+   update()
+   try{
+     const result=await api('/api/shop',{method:'POST',body:JSON.stringify({rev,changes,...extra})})
+     rev=result.rev
+     suppliers=new Map(result.suppliers)
+     if(root.isConnected){
+       status.textContent='Shared basket · Synced'
+       if(extra||$('#scope').value==='cart'&&!pending.size)draw()
+     }
+   }catch(err){
+     pending.clear()
+     rev=null
+     if(root.isConnected){
+       lines.innerHTML=''
+       cart.clear()
+       toast('Changes not saved. '+err.message)
+       busy=false
+       await sync(true)
+       status.textContent='Your last edit was not saved. '+err.message
+     }
+   }finally{
+     busy=false
+     if(root.isConnected)update()
+     if(pending.size&&rev)save()
+   }
+ }
+ function queue(id){
+   if(!shared)return
+   pending.set(id,cart.get(id)||0)
+   status.textContent='Saving…'
+   clearTimeout(timer)
+   timer=setTimeout(()=>save(),250)
+ }
  const money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
  const title=p=>[p.brand,p.name,p.variant].filter(Boolean).join(' · ')
  function update(){
    const count=[...cart.values()].reduce((sum,q)=>sum+q,0)
    $('#basket-count').textContent=cart.size+' product'+(cart.size===1?'':'s')+' checked · '+count+' unit'+(count===1?'':'s')
-   $('#review').disabled=!cart.size
-   try{localStorage.setItem(key,JSON.stringify([...cart]))}catch{if(typeof toast==='function')toast('Checklist only available until you leave this page.')}
+   if(shared)$('#scan-slip').disabled=busy||pending.size>0||!rev
+   $('#review').disabled=!selected().length||busy||pending.size>0||shared&&!rev
  }
+ function source(id){return suppliers.get(id)||'Unassigned'}
+ function selected(){return [...cart].filter(([id])=>!$('#supplier').value||source(id)===$('#supplier').value)}
  const lines=$('#shopping-lines')
  function draw(){
+  if(shared&&!rev)return
   const end=$('#through').value,scope=$('#scope').value
   const terms=$('#find-buy').value.toLowerCase().trim().split(/\s+/)
   const holds=new Map()
@@ -325,7 +405,7 @@ function setupShopping(){
   const rows=products.map(p=>{
     const held=holds.get(p.id)||0,left=p.on_hand-held
     return {p,held,left,q:left<=p.par?Math.max(0,p.target-left,-left):0}
-  }).filter(({p,q,left})=>(scope==='all'||(scope==='cart'?cart.has(p.id):scope==='urgent'?left<0:q>0))&&terms.every(t=>(title(p)+' '+p.sku).toLowerCase().includes(t)))
+  }).filter(({p,q,left})=>(!$('#supplier').value||source(p.id)===$('#supplier').value)&&(scope==='all'||(scope==='cart'?cart.has(p.id):scope==='urgent'?left<0:q>0))&&terms.every(t=>(title(p)+' '+p.sku).toLowerCase().includes(t)))
   rows.sort((a,b)=>Number(b.left<0)-Number(a.left<0)||a.p.brand.localeCompare(b.p.brand)||title(a.p).localeCompare(title(b.p)))
   let last=null
   lines.innerHTML=rows.map(({p,held,left,q})=>{
@@ -334,6 +414,7 @@ function setupShopping(){
     const checked=cart.has(p.id), amount=cart.get(p.id)||Math.min(100000,q||1)
     return heading+`<div class="pick">
     <label><input type="checkbox" data-pick="${safe(p.id)}" ${checked?'checked':''}><span><b>${safe(p.name)} ${safe(p.variant)}</b><small>${p.on_hand} on shelf · ${held} held · ${q} suggested ${safe(p.unit)}${p.sample===2?' · Verify count':''}</small></span></label>
+    ${manager?`<select class="select vendor" data-vendor="${safe(p.id)}" aria-label="Supplier for ${safe(title(p))}">${['Unassigned','SalonCentric','Armstrong McCall'].map(v=>'<option '+(source(p.id)===v?'selected':'')+'>'+v+'</option>').join('')}</select>`:'<small>'+source(p.id)+'</small>'}
     <div class="pick-tools">
     <div><span>Purchasing</span><div class="stepper">
     <button type="button" data-step="-1" aria-label="Buy one fewer ${safe(title(p))}" ${!checked||amount<=1?'disabled':''}>−</button>
@@ -347,7 +428,7 @@ function setupShopping(){
  function adjust(row,step=0,commit=false){
    const box=$('[data-pick]',row),qty=$('input[type=number]',row),id=box.dataset.pick
    qty.disabled=!box.checked
-   if(!box.checked){cart.delete(id);if($('#scope').value==='cart'){draw();return}}
+   if(!box.checked){cart.delete(id);queue(id);if($('#scope').value==='cart'){draw();return}}
    else{
      if(!qty.value||!qty.checkValidity()){
        if(!commit){$('output',row).textContent='—';$('#review').disabled=true;return}
@@ -356,7 +437,7 @@ function setupShopping(){
      }
      const amount=Math.max(1,Math.min(100000,Number(qty.value)+step))
      if(step)qty.value=amount
-     cart.set(id,amount)
+     cart.set(id,amount);queue(id)
    }
    $('[data-step="-1"]',row).disabled=!box.checked||Number(qty.value)<=1
    $('[data-step="1"]',row).disabled=!box.checked||Number(qty.value)>=100000
@@ -368,22 +449,34 @@ function setupShopping(){
    if(btn&&!btn.disabled)adjust(btn.closest('.pick'),Number(btn.dataset.step),true)
  }
  lines.oninput=e=>{if(e.target.type==='number')adjust(e.target.closest('.pick'))}
- lines.onchange=e=>adjust(e.target.closest('.pick'),0,true)
+ lines.onchange=e=>{
+   if(e.target.dataset?.vendor){
+     if(busy||pending.size){e.target.value=source(e.target.dataset.vendor);toast('Wait for the basket to sync.');return}
+     save({id:e.target.dataset.vendor,supplier:e.target.value})
+   }else adjust(e.target.closest('.pick'),0,true)
+ }
  $('#find-buy').oninput=draw
- $('#scope').onchange=$('#through').onchange=draw
+ $('#supplier').onchange=$('#scope').onchange=$('#through').onchange=draw
  $('#review').onclick=()=>{
-   const entries=[...cart]
-   modal('Confirm received items',`<p>Check actual quantities before saving. This adds stock and records one purchase.</p>`+
-   entries.map(([id,q],i)=>field(safe(title(byId.get(id))),'line'+i,q,'type="number" min="1" max="100000" required')).join('')+
-   selectField('Supplier','store',['SalonCentric','Armstrong McCall'])+
-   field('Purchase date','date',localDay(),'type="date" required')+
-   field('Receipt number (letters, digits or hyphens)','ref','','maxlength="48" required')+
-   field('Inventory total including tax ($)','total','','type="number" min="0" max="999999.99" step="0.01" required')+
+   const entries=selected(),version=rev
+   const assigned=[...new Set(entries.map(([id])=>source(id)).filter(v=>v!=='Unassigned'))]
+
+   const preferred=draft.store||(assigned.length===1?assigned[0]:'')
+   modal('Confirm received items',`<p>Select only items on this receipt. Other items stay in the shared basket. Confirming adds stock and records spending.</p>`+
+   entries.map(([id,q],i)=>`<label class="grant"><input type="checkbox" name="include${i}" ${(assigned.length<=1&&(!draft.store||source(id)===draft.store||source(id)==='Unassigned'))?'checked':''}>${safe(title(byId.get(id)))} · ${source(id)}</label>`+field('Received units','line'+i,q,'type="number" min="1" max="100000" required')).join('')+
+   selectField('Supplier','store',['Choose supplier','SalonCentric','Armstrong McCall'],preferred)+
+   field('Purchase date','date',draft.date||localDay(),'type="date" required')+
+   field('Receipt number (letters, digits or hyphens)','ref',draft.ref||'','maxlength="48" required')+
+   field('Inventory total including tax ($)','total',draft.total||'','type="number" min="0" max="999999.99" step="0.01" required')+
    '<p id="receipt-error" role="alert"></p>',async f=>{
-     const items=entries.map(([id],i)=>({id,stock:byId.get(id).on_hand,qty:Number(f.get('line'+i))}))
-     try{await api('/api/receipts',{method:'POST',body:JSON.stringify({store:f.get('store'),date:f.get('date'),ref:f.get('ref').trim(),cents:Math.round(Number(f.get('total'))*100),items})})}
+     const items=entries.map(([id],i)=>({id,stock:byId.get(id).on_hand,qty:Number(f.get('line'+i))})).filter((_,i)=>f.has('include'+i))
+     if(!items.length||f.get('store')==='Choose supplier'){
+       $('#receipt-error').textContent='Choose a supplier and at least one product.'
+       throw Error('Check the receipt.')
+     }
+     try{await api('/api/receipts',{method:'POST',body:JSON.stringify({rev:version,store:f.get('store'),date:f.get('date'),ref:f.get('ref').trim(),cents:Math.round(Number(f.get('total'))*100),items})})}
      catch(e){if($('#receipt-error'))$('#receipt-error').textContent=e.message;throw e}
-     cart.clear();try{localStorage.removeItem(key)}catch{}
+     cart.clear()
      toast('Stock and spending recorded.')
    },'Confirm & add stock')
  }
@@ -399,5 +492,151 @@ function setupShopping(){
    }catch(e){totals.textContent=e.message}
  }
  $('.ledger').ontoggle=()=>{if($('.ledger')?.open)period.onchange()}
- draw()
+ if(!shared){draw();return}
+ $('#review').disabled=true
+ $('#scan-slip').disabled=true
+ $('#scan-buy').onclick=()=>scanCode(code=>{$('#supplier').value='';$('#scope').value='all';$('#find-buy').value=code;draw()})
+ $('#scan-slip').onclick=()=>receiptScan({products,cart,queue,draw,remember:r=>{draft={date:r.date,total:r.total,ref:r.ref,store:r.store};$('#supplier').value='';$('#find-buy').value='';$('#scope').value='cart'}})
+ if(manager)$('#stock-log').onclick=()=>stockHistory()
+ sync(true)
+ const poll=setInterval(()=>{if(!root.isConnected)clearInterval(poll);else sync()},6000)
 }
+
+function stockHistory(){
+ const options=state.data.products.map(p=>`<option value="${safe(p.id)}">${safe([p.brand,p.name,p.variant].filter(Boolean).join(' · '))}</option>`).join('')
+ modal('Inventory history',`<label>Product<select class="select" id="history-product"><option value="">All products</option>${options}</select></label><p>Dallas time · Reservations hold units until use or cancellation. Counts show the change to shelf stock.</p><div id="events"></div><div class="shop-actions"><button class="button outline small" type="button" id="previous">Newer</button><button class="button outline small" type="button" id="next">Older</button></div>`,async()=>{},'Done',false)
+ const picker=$('#history-product'),box=$('#events'),prev=$('#previous'),next=$('#next')
+ let page=0,seq=0
+ async function load(){
+  const turn=++seq
+  box.textContent='Loading…'
+  next.disabled=prev.disabled=true
+  try{
+   const data=await api('/api/history?page='+page+'&id='+encodeURIComponent(picker.value))
+   if(seq!==turn)return
+   box.innerHTML=data.rows.map(r=>`<article><strong>${safe([r.brand,r.name,r.variant].filter(Boolean).join(' · '))}</strong><br>${safe(({count:'Count adjustment',receive:'Received',opening:'Opening stock',used:'Used',reserved:'Reserved',cancelled:'Cancelled'})[r.kind]||r.kind)} · ${safe(r.qty)}<small>${safe(r.actor||'Actor unknown')} · ${safe(new Date(r.stamp).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Chicago'}))}</small></article>`).join('')||'No activity recorded.'
+   prev.disabled=!page;next.disabled=!data.more
+   box.scrollTop=0
+  }catch(e){box.textContent=e.message}
+ }
+ picker.onchange=()=>{page=0;load()}
+ next.onclick=()=>{page++;load()}
+ prev.onclick=()=>{page--;load()}
+ load()
+}
+const scanScripts=new Map()
+function scanner(file){
+ if(!scanScripts.has(file))scanScripts.set(file,new Promise((resolve,reject)=>{
+   const script=document.createElement('script')
+   script.src='/scanner/'+file
+   script.onload=resolve
+   script.onerror=()=>{scanScripts.delete(file);reject(Error('Scanner could not load. Try refreshing.'))}
+   document.head.appendChild(script)
+ }))
+ return scanScripts.get(file)
+}
+async function photoCanvas(file,max){
+ const image=new Image(),url=URL.createObjectURL(file)
+ try{
+   image.src=url;await image.decode()
+   const scale=Math.min(1,max/Math.max(image.width,image.height))
+   const c=document.createElement('canvas')
+   c.width=Math.round(image.width*scale);c.height=Math.round(image.height*scale)
+   c.getContext('2d').drawImage(image,0,0,c.width,c.height)
+   return c
+ }finally{URL.revokeObjectURL(url)}
+}
+async function barcode(file){
+ await scanner('barcode.js')
+ const c=await photoCanvas(file,1800),z=window.ZXing
+ const rgba=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+ const grey=new Uint8ClampedArray(rgba.length/4)
+ for(let i=0;i<grey.length;i++)grey[i]=(rgba[i*4]+2*rgba[i*4+1]+rgba[i*4+2])/4
+ const bitmap=new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(grey,c.width,c.height)))
+ const hints=new Map([[z.DecodeHintType.TRY_HARDER,true],[z.DecodeHintType.POSSIBLE_FORMATS,['UPC_A','UPC_E','EAN_8','EAN_13','CODE_128','CODE_39'].map(k=>z.BarcodeFormat[k])]])
+ return new z.MultiFormatReader().decode(bitmap,hints).getText()
+}
+function scanCode(done){
+ modal('Find by barcode','<p>Take a close, straight photo with the bars upright. The number must match a product SKU.</p><input type="file" id="code-photo" accept="image/*" capture="environment"><p id="code-message" role="status"></p>'+field('Barcode or SKU','code','','required maxlength="80"'),async f=>{
+  const value=f.get('code').trim()
+  const match=state.data.products.find(p=>p.sku&&(p.sku===value||(/^0?\d{12}$/.test(value)&&p.sku.padStart(13,'0')===value.padStart(13,'0'))))
+  if(!match){$('#code-message').textContent='No SKU match. A manager can add this number in Products → Edit → SKU.';throw Error('SKU not found.')}
+  done(match.sku)
+ },'Find product',false)
+ const input=$('#code-photo'),message=$('#code-message'),code=$('#f-code')
+ input.onchange=async()=>{
+   if(!input.files[0])return
+   code.value='';message.textContent='Reading on this device…'
+   try{code.value=await barcode(input.files[0]);message.textContent='Check the number before searching.'}
+   catch{message.textContent='Could not read the barcode. Try a closer photo or type the number.'}
+ }
+}
+async function readPhoto(file){
+ await scanner('tesseract.min.js')
+ const base=location.origin+'/scanner/'
+ const canvas=await photoCanvas(file,2300)
+ const w=await Tesseract.createWorker('eng',1,{workerPath:base+'worker.min.js',corePath:base+'tesseract-core-lstm.wasm.js',langPath:base.slice(0,-1),gzip:false,workerBlobURL:false,cacheMethod:'none'})
+ try{return (await w.recognize(canvas)).data.text}finally{await w.terminate()}
+}
+function parseSlip(text,products){
+ const rows=[],lines=text.split(/\r?\n/)
+ let total='',ref='',date=''
+ for(const line of lines){
+  const price=line.match(/\b(?:grand\s+)?total\b\s*[:$ ]*([\d,]+\.\d{2})\s*$/i)
+  if(price&&!/sub\s*total/i.test(line))total=price[1].replaceAll(',','')
+  const receipt=line.match(/\b(?:invoice|receipt|transaction)\s*(?:no\.?|number)?\s*[:# ]+([a-z0-9-]*\d[a-z0-9-]*)/i)
+  if(receipt)ref=receipt[1]
+  const d=line.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](20\d\d)\b/)
+  if(d)date=d[3]+'-'+d[1].padStart(2,'0')+'-'+d[2].padStart(2,'0')
+  const tokens=line.toLowerCase().split(/[^a-z0-9-]+/)
+  const matches=products.filter(p=>p.sku?.length>=4&&tokens.includes(p.sku.toLowerCase()))
+  const qty=line.match(/\bqty\s*[: ]*(\d+)\b|\b(\d+)\s*[@x]/i)
+  if(matches.length===1)rows.push({id:matches[0].id,qty:Number(qty?.[1]||qty?.[2]||1),line})
+ }
+ return {total,ref,date,rows,store:/salon\s*centric/i.test(text)?'SalonCentric':/armstrong\s*mc\s*call/i.test(text)?'Armstrong McCall':''}
+}
+function receiptScan({products,cart,queue,draw,remember}){
+ let result=null
+ modal('Read receipt',`<p>Choose a clear photo. Text recognition runs on this device. Check every line. Only unique SKU matches are suggested. Add unmatched products manually.</p>
+ <input id="receipt-photo" type="file" accept="image/*"><p id="read-status" role="status"></p><div id="matches"></div><details><summary>Recognized text</summary><pre id="read-text"></pre></details>
+ <p>Selected quantities replace those in the shared basket. Missing quantities default to one. The next receipt review can use the detected total, date and receipt number on this device. Stock stays unchanged.</p>`,async()=>{
+   if(!result)throw Error('Choose a receipt first.')
+   const changed=new Map()
+   result.rows.forEach((r,i)=>{if($('#match-'+i).checked)changed.set(r.id,(changed.get(r.id)||0)+Number($('#amount-'+i).value))})
+   if([...changed.values()].some(n=>!Number.isInteger(n)||n<1||n>100000))throw Error('Check matched quantities.')
+   for(const [id,n] of changed){cart.set(id,n);queue(id)}
+   remember(result)
+   draw()
+   toast('Review all checked products before confirming stock.')
+ },'Apply to basket',false)
+ const photo=$('#receipt-photo'),btn=$('#modal-save'),msg=$('#read-status'),text=$('#read-text'),matches=$('#matches')
+ btn.disabled=true
+ photo.onchange=async()=>{
+  const file=photo.files[0];if(!file)return
+  photo.disabled=btn.disabled=true
+  msg.textContent='Reading on this device… The first scan downloads the reader.'
+  text.textContent=matches.textContent=''
+  try{
+   const raw=await readPhoto(file)
+   if(!photo.isConnected)return
+   if(!raw.trim())throw Error()
+   text.textContent=raw
+   result=parseSlip(raw,products)
+   msg.textContent=[result.store,result.date,result.ref&&'#'+result.ref,result.total&&'$'+result.total,result.rows.length+' matching lines'].filter(Boolean).join(' · ')
+   matches.innerHTML=result.rows.map((r,i)=>`<label class="grant"><input type="checkbox" id="match-${i}">${safe(products.find(p=>p.id===r.id).name)} · ${safe(r.line)}</label><input aria-label="Units for match ${i+1}" class="select" type="number" min="1" max="100000" value="${r.qty}" id="amount-${i}">`).join('')
+   btn.disabled=false
+  }catch{msg.textContent='Unable to read this image. Try a brighter, cropped photo or enter the receipt manually.'}
+  finally{photo.disabled=false}
+ }
+}
+
+document.addEventListener('change',async e=>{
+ if(e.target.id!=='link-code'||!e.target.files[0])return
+ const target=$('#f-sku'),save=$('#modal-save')
+ save.disabled=true
+ try{
+   const value=await barcode(e.target.files[0])
+   if(target.isConnected&&(!target.value||target.value===value||confirm('Replace the current SKU with '+value+'?')))target.value=value
+ }catch{toast('Try a clearer photo or enter the number manually.')}
+ finally{save.disabled=false}
+})

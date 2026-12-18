@@ -127,3 +127,17 @@
 .projection{min-width:94px}
 .projection output{display:block;font:25px/46px Georgia,serif;background:#f4eee5;color:#503624;border-radius:10px;margin-top:4px}
 @media(max-width:400px){.shopping .pick{padding:14px 8px}.pick-tools{gap:4px}.projection{min-width:82px;font-size:11px}}
+
+.shop-actions,.grant{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0}
+.grant{flex-wrap:nowrap;overflow-wrap:anywhere}
+.grant input[type=checkbox]{width:21px;height:21px;flex:none;accent-color:#754e39}
+#sync-status{display:block;color:#674731;margin-bottom:12px}
+.shopping .vendor{font-size:13px;max-width:100%;width:164px}
+.shopping [hidden]{display:none!important}
+#events{max-height:40vh;overflow:auto}
+#events article{padding:13px 0;border-bottom:1px solid #e4dcd2;overflow-wrap:anywhere}
+#events small{display:block;color:#796351;margin-top:4px}
+#history-product,.modal input[type=file]{max-width:100%;width:100%}
+#read-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:25vh;overflow:auto}
+#matches{overflow-wrap:anywhere}
+@media(max-width:500px){.shop-actions .button{flex:1 1 120px}.shopping .vendor{width:100%}}

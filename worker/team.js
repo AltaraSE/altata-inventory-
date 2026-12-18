@@ -63,6 +63,8 @@ export async function team(req,env,actor){
     entry.name=String(b.name||'').trim()
     if(!entry.name||entry.name.length>60||!['Stylist','Manager'].includes(b.role))return bad('Check the name and role.')
     entry.role=b.role
+    if(owner)entry.shopping=b.role==='Stylist' && b.shopping===true
+    if(!owner && b.shopping!==undefined)return bad('Owners assign shopping access.',403)
     entry.active=old?.active??true
   }else entry.active=b.action==='enable'
   const value=JSON.stringify(entry),key=prefix+email

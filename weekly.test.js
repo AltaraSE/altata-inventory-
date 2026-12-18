@@ -39,7 +39,7 @@ test('shopping cutoff, urgent quantity and filter',()=>{
  const src=fs.readFileSync('public/app.js','utf8')
  const nodes={}
  const element=k=>nodes[k]??={value:'',innerHTML:''}
- const doc={querySelector:element}
+ const doc={querySelector:element,addEventListener(){}}
  const start=src.slice(0,src.indexOf('async function api('))
  const shop=src.slice(src.indexOf('function localDay()'))
  const run=new Function('document',start+shop+';return {state,setupShopping}')
@@ -52,4 +52,48 @@ test('shopping cutoff, urgent quantity and filter',()=>{
  element('#through').value='2027-01-01'
  element('#through').onchange()
  assert.match(element('#shopping-lines').innerHTML,/3 suggested/)
+})
+test('stepper, projection and uncheck',()=>{
+ const s=fs.readFileSync('public/app.js','utf8'),nodes={}
+ const el=k=>nodes[k]??={value:''}
+ const {setupShopping,state}=new Function('document','localStorage',s.slice(0,s.indexOf('async function api('))+s.slice(s.indexOf('function localDay()'))+';return {setupShopping,state}')({querySelector:el,addEventListener(){}},{getItem:()=>null,setItem:()=>{}})
+ state.data={user:{email:'test'},products:[{id:'a',status:'active',brand:'A',on_hand:1,par:1,target:2}],reservations:[]}
+ setupShopping()
+ const lines=el('#shopping-lines'),box=el('[data-pick]'),qty=el('input[type=number]')
+ Object.assign(box,{checked:true,dataset:{pick:'a'}})
+ Object.assign(qty,{value:1,checkValidity:()=>true})
+ const target={closest:()=>({querySelector:el,addEventListener(){}})}
+ lines.onchange({target})
+ const click=step=>lines.onclick({target:{closest:()=>({dataset:{step},...target})}})
+ click(1);assert.equal(el('output').textContent,3);assert.match(el('#basket-count').textContent,/1 product checked · 2 units/)
+ click(-1);assert.equal(el('output').textContent,2)
+ box.checked=false;lines.onchange({target});assert.equal(el('#review').disabled,true);assert.equal(state.data.products[0].on_hand,1)
+})
+test('delegated shopping, protected spending, collisions, checkout, revocation and history',async t=>{
+ const {call,db}=setup(t)
+ for(const id of ['a','b'])db.prepare("INSERT INTO products(id,name,brand,category,unit,created_at,updated_at) VALUES(?,'color','a','color','tube','','')").run(id)
+ const staff={email:'ryan@test.com',role:'Stylist',name:'Ryan'}
+ await call('eric',{...staff,action:'add'})
+ const basket=(user,body)=>call(user,body,'shop')
+ assert.equal((await basket('ryan')).status,403)
+ await call('eric',{...staff,shopping:true,action:'save'})
+ assert.equal((await (await call('ryan',null,'state')).json()).user.shopping,true)
+ const first=await (await basket('eric',{rev:'empty',id:'a',supplier:'SalonCentric'})).json()
+ assert.equal((await basket('ryan',{rev:first.rev,id:'b',supplier:'SalonCentric'})).status,403)
+ const second=await (await basket('ryan',{rev:first.rev,changes:[['a',2],['b',1]]})).json()
+ assert.equal((await basket('selena',{rev:first.rev,changes:[['b',4]]})).status,409)
+ assert.deepEqual((await (await basket('selena')).json()).items,[['a',2],['b',1]])
+ const receipt={store:'SalonCentric',date:'2026-12-18',ref:'ABC',cents:999,items:[{id:'a',stock:0,qty:2}]}
+ assert.equal((await call('ryan',{...receipt,rev:first.rev},'receipts')).status,409)
+ assert.equal((await call('ryan',{...receipt,rev:second.rev},'receipts')).status,200)
+ assert.equal((await call('ryan',null,'receipts?month=2026-12')).status,403)
+ assert.equal((await call('ryan',null,'history')).status,403)
+ assert.equal((await (await call('eric',null,'history?id=a')).json()).rows[0].actor,staff.email)
+ const third=await(await basket('ryan')).json()
+ assert.deepEqual(third.items,[['b',1]])
+ assert.equal((await call('ryan',{...receipt,items:[{id:'b',stock:0,qty:1}],rev:third.rev},'receipts')).status,409)
+ assert.deepEqual((await(await basket('ryan')).json()).items,third.items)
+ await call('eric',{...staff,action:'save',shopping:false})
+ assert.equal((await basket('ryan')).status,403)
+ assert.equal((await call('ryan',receipt,'receipts')).status,403)
 })
