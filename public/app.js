@@ -291,7 +291,7 @@ function weekEnd(){
 function purchasing(){
  if(!state.data.user.manager)return originalPurchasing()
  queueMicrotask(setupShopping)
- return header('Weekly shopping','Check off one receipt at a time. Stock changes only when you confirm delivery.')+
+ return header('Weekly shopping','Check a product to adjust its quantity. Your checklist stays in this browser. Stock changes when you confirm receipt.')+
  `<section class="shopping">
  <details class="panel ledger"><summary>Monthly spending</summary><input class="select" aria-label="Spending month" type="month" id="period" value="${localDay().slice(0,7)}"><div id="totals"></div></details>
  <div class="toolbar"><label>Include reservations through <input type="date" class="select" id="through" value="${weekEnd()}"></label>
@@ -311,7 +311,8 @@ function setupShopping(){
  const money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
  const title=p=>[p.brand,p.name,p.variant].filter(Boolean).join(' · ')
  function update(){
-   $('#basket-count').textContent=cart.size+' checked · This browser'
+   const count=[...cart.values()].reduce((sum,q)=>sum+q,0)
+   $('#basket-count').textContent=cart.size+' product'+(cart.size===1?'':'s')+' checked · '+count+' unit'+(count===1?'':'s')
    $('#review').disabled=!cart.size
    try{localStorage.setItem(key,JSON.stringify([...cart]))}catch{if(typeof toast==='function')toast('Checklist only available until you leave this page.')}
  }
@@ -330,18 +331,44 @@ function setupShopping(){
   lines.innerHTML=rows.map(({p,held,left,q})=>{
     const group=(left<0?'Urgent · ':'')+(p.brand||'Other'), heading=last===group?'':'<h2 class="section-label">'+safe(group)+'</h2>'
     last=group
-    return heading+`<div class="pick"><label><input type="checkbox" data-pick="${safe(p.id)}" ${cart.has(p.id)?'checked':''}><span><b>${safe(p.name)} ${safe(p.variant)}</b><small>${p.on_hand} on shelf · ${held} held · ${q} suggested ${safe(p.unit)}${p.sample===2?' · Verify count':''}</small></span></label>
-    <input type="number" min="1" max="100000" step="1" value="${cart.get(p.id)||q||1}" aria-label="Quantity for ${safe(title(p))}"></div>`
+    const checked=cart.has(p.id), amount=cart.get(p.id)||Math.min(100000,q||1)
+    return heading+`<div class="pick">
+    <label><input type="checkbox" data-pick="${safe(p.id)}" ${checked?'checked':''}><span><b>${safe(p.name)} ${safe(p.variant)}</b><small>${p.on_hand} on shelf · ${held} held · ${q} suggested ${safe(p.unit)}${p.sample===2?' · Verify count':''}</small></span></label>
+    <div class="pick-tools">
+    <div><span>Purchasing</span><div class="stepper">
+    <button type="button" data-step="-1" aria-label="Buy one fewer ${safe(title(p))}" ${!checked||amount<=1?'disabled':''}>−</button>
+    <input type="number" inputmode="numeric" required min="1" max="100000" step="1" value="${amount}" ${checked?'':'disabled'} aria-label="Purchasing ${safe(title(p))}">
+    <button type="button" data-step="1" aria-label="Buy one more ${safe(title(p))}" ${!checked||amount>=100000?'disabled':''}>+</button>
+    </div></div>
+    <div class="projection">After purchase<output aria-live="polite">${checked?number(p.on_hand)+amount:'—'}</output></div></div></div>`
   }).join('')||'<div class="empty">No products match this view.</div>'
   update()
  }
- lines.onchange=e=>{
-   const row=e.target.closest('.pick'),box=$('[data-pick]',row),qty=$('input[type=number]',row)
-   if(!qty.value||!qty.checkValidity()){qty.value=cart.get(box.dataset.pick)||1;toast('Use a positive whole number.')}
-   if(box.checked)cart.set(box.dataset.pick,Number(qty.value))
-   else cart.delete(box.dataset.pick)
+ function adjust(row,step=0,commit=false){
+   const box=$('[data-pick]',row),qty=$('input[type=number]',row),id=box.dataset.pick
+   qty.disabled=!box.checked
+   if(!box.checked){cart.delete(id);if($('#scope').value==='cart'){draw();return}}
+   else{
+     if(!qty.value||!qty.checkValidity()){
+       if(!commit){$('output',row).textContent='—';$('#review').disabled=true;return}
+       qty.value=cart.get(id)||1
+       toast('Enter a whole number from 1 to 100,000.')
+     }
+     const amount=Math.max(1,Math.min(100000,Number(qty.value)+step))
+     if(step)qty.value=amount
+     cart.set(id,amount)
+   }
+   $('[data-step="-1"]',row).disabled=!box.checked||Number(qty.value)<=1
+   $('[data-step="1"]',row).disabled=!box.checked||Number(qty.value)>=100000
+   $('output',row).textContent=box.checked?number(byId.get(id).on_hand)+cart.get(id):'—'
    update()
  }
+ lines.onclick=e=>{
+   const btn=e.target.closest('[data-step]')
+   if(btn&&!btn.disabled)adjust(btn.closest('.pick'),Number(btn.dataset.step),true)
+ }
+ lines.oninput=e=>{if(e.target.type==='number')adjust(e.target.closest('.pick'))}
+ lines.onchange=e=>adjust(e.target.closest('.pick'),0,true)
  $('#find-buy').oninput=draw
  $('#scope').onchange=$('#through').onchange=draw
  $('#review').onclick=()=>{

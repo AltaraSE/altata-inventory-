@@ -113,3 +113,17 @@
 .pick small{display:block;color:#746356;font-size:12px}
 .pick input[type=number]{width:74px;padding:10px 5px;text-align:center;border:1px solid #d1bda9;border-radius:8px;font-size:16px}
 #receipt-error{color:#992d19}
+
+.shopping .pick{flex-wrap:wrap;gap:14px;padding:18px 14px}
+.shopping .pick:has(input:checked){background:#fffbf5;box-shadow:inset 3px 0 #aa714e}
+.shopping .pick label{flex:1 1 225px;min-width:0}
+.pick-tools{display:flex;flex:1 1 280px;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:600;color:#725743;text-align:center}
+.stepper{display:flex;align-items:center;margin-top:4px;background:white;border:1px solid #dccdbc;border-radius:10px;overflow:hidden}
+.stepper button{background:#f5eee6;color:#5b3924;border:none;font-size:22px;height:44px;width:44px;cursor:pointer}
+.stepper button:disabled{color:#ae9f93;background:#faf8f5;cursor:default}
+.pick .stepper input[type=number]{appearance:textfield;border:none;width:66px;height:44px;padding:0;font-weight:600;border-radius:0}
+.stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.stepper :focus-visible{outline:2px solid #84563f;outline-offset:-3px}
+.projection{min-width:94px}
+.projection output{display:block;font:25px/46px Georgia,serif;background:#f4eee5;color:#503624;border-radius:10px;margin-top:4px}
+@media(max-width:400px){.shopping .pick{padding:14px 8px}.pick-tools{gap:4px}.projection{min-width:82px;font-size:11px}}
