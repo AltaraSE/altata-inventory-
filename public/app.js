@@ -17,6 +17,7 @@ const units = (n, p) => `${n} ${safe(p.unit)}${n === 1 ? '' : 's'}`;
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { ...(options.headers || {}), ...(options.body && typeof options.body === 'string' ? { 'Content-Type':'application/json' } : {}) }, cache:'no-store' });
   const result = await response.json().catch(() => ({}));
+  if ([401,403].includes(response.status)&&state.data&&path==='/api/state')location.reload();
   if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
   return result;
 }
@@ -32,7 +33,7 @@ function sampleNotice() {
 }
 function summaryCards() {
   const products = active(), buy = toBuy(), over = buy.filter(p => statusOf(p) === 'over').length;
-  const held = state.data.reservations.reduce((a,r) => a + number(r.qty), 0);
+  const held = products.reduce((a,p)=>a+number(p.reserved),0);
   return `<div class="stats"><div class="stat-card"><div class="label">Products tracked</div><div class="value">${products.length}</div><div class="hint">Across the salon</div></div><div class="stat-card"><div class="label">Units reserved</div><div class="value">${held}</div><div class="hint">For upcoming services</div></div><div class="stat-card warning"><div class="label">Purchase list</div><div class="value">${buy.length}</div><div class="hint">Items needing attention</div></div><div class="stat-card critical"><div class="label">Overbooked</div><div class="value">${over}</div><div class="hint">Reservations exceed stock</div></div></div>`;
 }
 function reservationRow(r) {
@@ -44,7 +45,7 @@ function overview() {
   return `${header('Good to have on hand.', 'A clear view of what is stocked, held, and needed next.')}
     <section class="hero"><div><div class="hero-kicker">THE DAILY WORKSPACE</div><h2>Keep the next appointment ready.</h2><p>Reserve what you need for a color or treatment. Availability and the weekly purchase list update together.</p></div><button class="button light" data-action="reserve">+ Reserve product</button></section>
     ${sampleNotice()}${state.data.user.owner ? '<section class="panel backup-panel"><div><h2 class="panel-title">Keep a copy of inventory</h2><p class="panel-sub">Export a spreadsheet of every product, or save a full ZIP with products, all reservations, stock history, roles, and uploaded product photos. Keep the ZIP somewhere private; restoring it requires help.</p></div><div class="backup-actions"><a class="button outline" href="/api/inventory.csv">Export products CSV</a><a class="button dark" href="/api/backup.zip">Download full backup</a></div></section>' : ''}${summaryCards()}
-    <div class="grid-two"><section class="panel"><div class="panel-head"><div><h2 class="panel-title">Upcoming reservations</h2><p class="panel-sub">Held for services, until used or cancelled</p></div><button class="text-link" data-action="reserve">+ Add</button></div>${reservations.length ? reservations.slice(0,6).map(reservationRow).join('') : '<div class="empty">No products reserved yet. Start with an upcoming color or treatment.</div>'}</section>
+    <div class="grid-two"><section class="panel"><div class="panel-head"><div><h2 class="panel-title">${'Upcoming reservations'}</h2><p class="panel-sub">Held for services, until used or cancelled</p></div><button class="text-link" data-action="reserve">+ Add</button></div>${reservations.length ? reservations.slice(0,6).map(reservationRow).join('') : '<div class="empty">No products reserved yet. Start with an upcoming color or treatment.</div>'}</section>
     <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Needs attention</h2><p class="panel-sub">Based on what is available now</p></div><button class="text-link" data-view="purchasing">View list →</button></div>${buy.length ? buy.slice(0,5).map(p => `<div class="list-row">${thumb(p)}<div class="list-row-main"><div class="row-title">${safe(p.name)}</div><div class="row-sub">${safe(p.brand)} · ${statusLabel(p)}</div></div><div class="row-qty"><strong>${need(p)}</strong><span>TO BUY</span></div></div>`).join('') : '<div class="empty">Everything is above its reorder point.</div>'}</section></div>`;
 }
 function productCard(p) {
@@ -85,11 +86,13 @@ function purchasing() {
 }
 function render() {
   if (!state.data) return;
-  const labels = {overview:'OVERVIEW',catalog:'PRODUCTS',purchasing:'PURCHASING'};
-  $('#crumb').textContent = labels[state.view]; $('#role-badge').textContent = state.data.user.manager ? 'MANAGER' : 'STAFF'; $('#avatar').textContent = initials(state.data.user.name) || 'A'; $('#nav-count').textContent = toBuy().length;
-  $('#role-badge').disabled = !state.data.user.owner;
+  const labels = {overview:'OVERVIEW',catalog:'PRODUCTS',purchasing:'PURCHASING',employees:'EMPLOYEES'};
+  $('#crumb').textContent = labels[state.view]; $('#role-badge').textContent = state.data.user.owner?'OWNER':state.data.user.manager ? 'MANAGER' : 'STAFF'; $('#avatar').textContent = initials(state.data.user.name) || 'A'; $('#nav-count').textContent = toBuy().length;
+  $('#role-badge').disabled = !state.data.user.manager;
+  document.querySelectorAll('[data-view=employees]').forEach(el=>el.hidden=!state.data.user.manager)
+  if(state.view==='employees'&&!state.data.user.manager)state.view='overview'
   document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('active',el.dataset.view===state.view));
-  $('#main').innerHTML = ({ overview, catalog, purchasing })[state.view]();
+  $('#main').innerHTML = ({ overview, catalog, purchasing, employees })[state.view]();
 }
 function view(key) { state.view = key; render(); window.scrollTo({top:0,behavior:'smooth'}); }
 function closeModal() { $('#dialog-root').innerHTML = ''; document.body.style.overflow = ''; }
@@ -145,10 +148,11 @@ function profileModal() {
   const user=state.data.user;
   modal('Preferred name', `<div class="modal-hint">Your new reservations will show this name. Existing reservations keep the name recorded when they were made.</div>
     ${field('Name shown to the team','preferredName',user.preferredName||'','type="text" maxlength="60" autocomplete="nickname" placeholder="Your preferred name"')}
-    <p class="subtext">Leave blank to use your account name: ${safe(user.accountName)}.</p>`,async form=>{
+    <button type="button" id="mobile-out" class="button outline small">Sign out</button><p class="subtext">Leave blank to use your account name: ${safe(user.accountName)}.</p>`,async form=>{
       await api('/api/profile',{method:'PUT',body:JSON.stringify({preferredName:form.get('preferredName')})});
       toast('Preferred name saved.');
     },'Save name');
+  document.querySelector("#mobile-out").onclick=()=>logout.click()
 }
 function receiveModal(p) {
   modal('Receive stock', `<div class="modal-hint"><strong>${safe(p.brand)} · ${safe(p.name)}</strong><br>Currently ${p.on_hand} on shelf and ${p.reserved} reserved. Add the number of whole ${safe(p.unit)}s received.</div>${field('Quantity received','qty',1,'type="text" inputmode="numeric" pattern="[1-9][0-9]*" required')}`,async form=>{await api(`/api/products/${p.id}/receive`,{method:'POST',body:JSON.stringify({qty:form.get('qty')})});toast('Stock received. Purchase list updated.')},'Add stock');
@@ -159,17 +163,6 @@ function countModal(p) {
 function confirmClear() {
   modal('Clear sample products', '<div class="modal-hint">Remove all example products and any reservations tied to them. Your own products stay in place.</div><p class="subtext">You can start entering the real shelf count afterwards.</p>',async()=>{await api('/api/samples',{method:'DELETE'});toast('Samples removed.')},'Remove samples');
 }
-async function rolesModal() {
-  if (!state.data.user.owner) return;
-  try {
-    const {managers,ownerEmail}=await api('/api/managers');
-    modal('Manager roles', `<div class="modal-hint">Managers can receive stock, edit products, and set purchase targets. Everyone invited to this private Site can reserve products. Giving someone a role does not invite them to the Site.</div>
-      <div class="field"><label for="manager-email">Add manager by email</label><input id="manager-email" name="email" type="email" inputmode="email" placeholder="name@example.com" required></div>
-      <div class="section-label">Current managers</div>${managers.map(email=>`<div class="role-row"><span>${safe(email)}${email===ownerEmail?' · owner':''}</span>${email!==ownerEmail && email!==state.data.user.email?`<button type="button" data-action="remove-manager" data-email="${safe(email)}">Remove</button>`:''}</div>`).join('')}`, async form=>{
-      await api('/api/managers',{method:'POST',body:JSON.stringify({email:form.get('email')})});toast('Manager added. Invite them through the Site’s sharing settings.');
-    },'Add manager');
-  }catch(err){fail(err)}
-}
 async function action(a,id) {
   const p=state.data?.products.find(item=>item.id===id);
   if(a==='reserve')return reserveModal(p);
@@ -178,11 +171,8 @@ async function action(a,id) {
   if(a==='edit'&&p)return productModal(p);
   if(a==='add')return productModal();
   if(a==='clear-samples')return confirmClear();
-  if(a==='roles')return rolesModal();
+  if(a==='roles')return view('employees');
   if(a==='profile')return profileModal();
-  if(a==='remove-manager'){
-    try{await api(`/api/managers/${encodeURIComponent(id)}`,{method:'DELETE'});toast('Manager access removed.');await rolesModal()}catch(err){fail(err)}return;
-  }
   if(a==='copy'){try{await navigator.clipboard.writeText(toBuy().map(p=>`${p.brand} · ${p.name}${p.variant?` · ${p.variant}`:''}: ${need(p)} ${p.unit}${p.sample===1?' [SAMPLE]':p.sample===2?' [PHOTO COUNT TO VERIFY]':''}`).join('\n'));toast('Purchase list copied.')}catch{toast('Could not copy. Download the CSV instead.')}return}
   if(a==='cancel'||a==='use'){try{await api(`/api/reservations/${id}/${a}`,{method:'POST'});await refresh();toast(a==='use'?'Stock used; reservation closed.':'Reservation cancelled; stock released.')}catch(err){fail(err)}}
 }
@@ -207,3 +197,63 @@ logout.textContent='Sign out'
 logout.className='button outline'
 logout.onclick=async()=>{if((await fetch('/api/logout',{method:'POST'})).ok) location.reload()}
 document.querySelector('aside').append(logout)
+
+function employees(){
+  queueMicrotask(loadEmployees)
+  return header('Employees','Manage who can use Altara Inventory.','<button id="new-person" class="button dark">+ Add employee</button>')+
+    '<section class="panel team-list" aria-live="polite">Loading team…</section>'
+}
+const postTeam=body=>api('/api/team',{method:'POST',body:JSON.stringify(body)})
+async function loadEmployees(){
+  const list=$('.team-list')
+  if(!list)return
+  try{
+    const {members,mail}=await api('/api/team')
+    if(!list.isConnected)return
+    const owner=state.data.user.owner
+    $('#new-person').onclick=()=>editEmployee()
+    list.innerHTML='<div class="team-head"><b>'+members.filter(m=>m.active).length+' enabled</b> · '+(mail?'Email actions available':'Supabase account setup is separate')+'</div>'+
+      members.map((m,i)=>`<div class="person"><span class="monogram">${safe(initials(m.name))}</span><div class="person-name"><strong>${safe(m.name)}</strong><small>${safe(m.email)}</small></div><div>${safe(m.role)}<small class="${m.active?'enabled':''}">${m.active?'Enabled':'Disabled'}</small></div>${(m.role==='Owner'&&(!owner||!mail||m.email===state.data.user.email))||(!owner&&m.role==='Manager')?'<small>Protected</small>':'<button class="button outline small" data-person="'+i+'">Manage</button>'}</div>`).join('')+
+      '<p class="team-head">Enabled means the address has inventory access. A confirmed Supabase account is also required. Disabling access keeps previous reservations and usage history.</p>'
+    list.querySelectorAll('[data-person]').forEach(btn=>btn.onclick=()=>editEmployee(members[Number(btn.dataset.person)],mail))
+  }catch(err){list.textContent=err.message}
+}
+function editEmployee(m,mail){
+  if(m?.role==='Owner'){
+    modal('Owner account','<p>'+safe(m.email)+'</p><p>Full access, including backups and employee roles. Confirm this email belongs to your co-owner.</p>'+selectField('Email action','mailAction',['Send invitation','Reset password']),async f=>{
+      await postTeam({action:f.get('mailAction')==='Send invitation'?'invite':'reset',email:m.email})
+      toast('Email request accepted.')
+    },'Send email')
+    return
+  }
+  const role=m?.role||'Stylist'
+  const button=(id,label)=>'<button type="button" class="button outline small" id="'+id+'">'+label+'</button>'
+  modal(m?'Manage employee':'Add employee',
+    field('Name','display',m?.name||'','required maxlength="60"')+
+    field('Work email','work',m?.email||'','type="email" required maxlength="240" '+(m?'readonly':''))+
+    selectField('Role','job',state.data.user.owner?['Stylist','Manager']:['Stylist'],role)+
+    '<p class="modal-hint">Stylists see everyone’s reservation names and quantities. Only their own notes are visible. Managers also edit stock and manage stylists.</p>'+
+    (m?'<div class="team-tools">'+button('toggle',m.active?'Disable access':'Enable access')+button('activity','Stock activity')+(mail&&m.active?button('invite','Send invitation')+button('reset','Reset password'):'')+'</div><div id="history"></div>':'<p>Save first. Then open Manage to send an invitation if email is configured.</p>'),
+    async f=>{
+      await postTeam({action:m?'save':'add',name:f.get('display'),email:f.get('work'),role:f.get('job')})
+      toast(m?'Employee updated.':'Access enabled. No email sent yet.')
+    },m?'Save changes':'Enable access')
+  if(!m)return
+  $('#activity').onclick=async()=>{
+    try{
+      const {results}=await postTeam({action:'activity',email:m.email})
+      if($('#history'))$('#history').innerHTML='<h3>Last 20 stock changes</h3>'+ (results.map(r=>`<p>${safe(new Date(r.created_at).toLocaleDateString())} · ${safe(r.kind)} · ${safe(r.qty)} · ${safe(r.name)} ${safe(r.variant)}</p>`).join('')||'No stock changes yet.')
+    }catch(err){fail(err)}
+  }
+  for(const key of ['toggle','invite','reset']){
+    const btn=$('#'+key)
+    if(btn)btn.onclick=async()=>{
+      if(!confirm(btn.textContent+' for '+m.email+'?'))return
+      btn.disabled=true
+      try{
+        await postTeam({email:m.email,action:key==='toggle'?(m.active?'disable':'enable'):key})
+        closeModal();toast(key==='toggle'?'Access updated.':'Email request accepted.');await refresh()
+      }catch(err){btn.disabled=false;fail(err)}
+    }
+  }
+}

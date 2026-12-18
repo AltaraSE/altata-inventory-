@@ -1,29 +1,15 @@
+import {access,team} from './team.js'
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 function s(value, max = 120) { return String(value ?? '').trim().slice(0, max); }
 function quantity(value, max = 100000) { const n = Number(value); return Number.isInteger(n) && n >= 0 && n <= max ? n : null; }
 function error(message, status = 400) { return json({ error: message }, status); }
 async function bodyOf(request) { try { return await request.json(); } catch { return null; } }
-async function manager(db, email, ownerEmail) {
-  let found = await db.prepare('SELECT email FROM managers WHERE email = ?').bind(email).first();
-  if (found) return true;
-  if (ownerEmail) {
-    if (email !== ownerEmail) return false;
-    await db.prepare('INSERT OR IGNORE INTO managers (email, created_at) VALUES (?, ?)').bind(email, new Date().toISOString()).run();
-    return true;
-  }
-  const count = await db.prepare('SELECT COUNT(*) AS total FROM managers').first();
-  if (!count.total) {
-    await db.prepare('INSERT OR IGNORE INTO managers (email, created_at) VALUES (?, ?)').bind(email, new Date().toISOString()).run();
-    found = await db.prepare('SELECT email FROM managers WHERE email = ?').bind(email).first();
-  }
-  return Boolean(found);
-}
 async function state(db, email, displayName, accountName, preferredName, isManager, isOwner) {
   const [products, reservations] = await Promise.all([
     db.prepare(`SELECT p.*, COALESCE((SELECT SUM(r.qty) FROM reservations r WHERE r.product_id = p.id AND r.status = 'active'), 0) AS reserved FROM products p ORDER BY p.status DESC, p.brand, p.name, p.variant`).all(),
     db.prepare(`SELECT r.*, p.brand, p.name AS product_name, p.variant, p.category, p.unit FROM reservations r JOIN products p ON p.id = r.product_id WHERE r.status = 'active' ORDER BY r.service_date, r.created_at`).all()
   ]);
-  return json({ user: { email, name: displayName, accountName, preferredName, manager: isManager, owner: isOwner }, products: products.results, reservations: reservations.results });
+  return json({ user: { email, name: displayName, accountName, preferredName, manager: isManager, owner: isOwner }, products: products.results, reservations: isManager ? reservations.results : reservations.results.map(r=>r.stylist_email===email?r:{...r,stylist_email:'',note:''}) });
 }
 function csvCell(value) {
   let cell = String(value ?? '');
@@ -152,15 +138,15 @@ async function fullBackup(env) {
 async function route(request, env) {
   const url = new URL(request.url);
   if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
-  return authenticate(request, env, async email => {
+  return authenticate(request, env, async (email,member) => {
   if (!email) return error('Sign in to the private Site to use inventory.', 401);
   if (!env.DB) return error('Inventory storage is unavailable.', 503);
   if (request.method !== 'GET' && request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) return error('Invalid request origin.', 403);
 
-  const ownerEmail = s(env.OWNER_EMAIL, 240).toLowerCase();
-  const isManager = await manager(env.DB, email, ownerEmail);
-  const isOwner = Boolean(ownerEmail && email === ownerEmail);
-  const accountName = email.split("@")[0];
+  if(url.pathname==='/api/team')return team(request,env,member)
+  const isOwner=member.role==='Owner'
+  const isManager=isOwner||member.role==='Manager'
+  const accountName=member.name||email.split('@')[0]
   const profile = await env.DB.prepare('SELECT preferred_name FROM profiles WHERE email=?').bind(email).first();
   const preferredName = profile?.preferred_name || '';
   const name = preferredName || accountName;
@@ -180,26 +166,6 @@ async function route(request, env) {
   if (request.method === 'GET' && path === '/api/purchasing.csv') return purchasingCsv(db);
   if (request.method === 'GET' && path === '/api/inventory.csv') return isOwner ? inventoryCsv(db) : error('Only the owner can export inventory.',403);
   if (request.method === 'GET' && path === '/api/backup.zip') return isOwner ? fullBackup(env) : error('Only the owner can download a full backup.',403);
-  if (path === '/api/managers') {
-    if (!isOwner) return error('Only the owner can manage roles.', 403);
-    if (request.method === 'GET') {
-      const rows = await db.prepare('SELECT email FROM managers ORDER BY email').all();
-      return json({ managers: rows.results.map(x => x.email), ownerEmail });
-    }
-    if (request.method === 'POST') {
-      const b = await bodyOf(request), newEmail = s(b?.email, 240).toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) return error('Enter a valid email address.');
-      await db.prepare('INSERT OR IGNORE INTO managers (email, created_at) VALUES (?, ?)').bind(newEmail, new Date().toISOString()).run();
-      return json({ ok: true });
-    }
-  }
-  if (request.method === 'DELETE' && path.startsWith('/api/managers/')) {
-    if (!isOwner) return error('Only the owner can manage roles.', 403);
-    const target = decodeURIComponent(path.slice('/api/managers/'.length)).toLowerCase();
-    if (target === ownerEmail || target === email) return error('You cannot remove the owner or your own manager access.', 403);
-    await db.prepare('DELETE FROM managers WHERE email=?').bind(target).run();
-    return json({ ok: true });
-  }
   if (request.method === 'GET' && path.startsWith('/api/photo/')) {
     const id = path.slice('/api/photo/'.length);
     const product = await db.prepare('SELECT photo_key FROM products WHERE id = ?').bind(id).first();
@@ -333,7 +299,6 @@ async function authenticate(req, env, next) {
   const {pathname,origin}=new URL(req.url)
   if(req.method!=='GET' && req.headers.get('Origin')!==origin) return error('Origin denied',403)
   const owner=env.OWNER_EMAIL?.trim().toLowerCase()
-  const allowed=new Set([owner,...(env.STAFF_EMAILS||'').toLowerCase().split(',').map(x=>x.trim())])
   const cookie=(token,seconds)=>jsonCookie(token,seconds)
   function jsonCookie(token,seconds){
     return Response.json({ok:true},{headers:{'Cache-Control':'no-store','Set-Cookie':'__Host-altara='+token+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age='+seconds}})
@@ -346,15 +311,29 @@ async function authenticate(req, env, next) {
   if(login){
     const b=await bodyOf(req)
     const email=s(b?.email,240).toLowerCase()
-    if(!email||!allowed.has(email)||typeof b?.password!=='string')return error('Sign in failed',401)
+    if(!email||(email!==owner&&(!env.DB||!(await access(env,email))))||typeof b?.password!=='string')return error('Sign in failed',401)
     const result=await fetch(env.AUTH_URL+'/auth/v1/token?grant_type=password',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({email,password:b.password})})
     if(!result.ok)return error('Sign in failed',401)
     token=(await result.json()).access_token
+  }
+  const setPassword=pathname==='/api/password'&&req.method==='POST'
+  let password
+  if(setPassword){
+    const body=await bodyOf(req)
+    token=body?.token
+    password=body?.password
+    if(typeof token!=='string'||typeof password!=='string'||password.length<12||password.length>128)return error('Check the email link and enter 12–128 characters.')
   }
   if(!token)return error('Sign in required',401)
   const res=await fetch(env.AUTH_URL+'/auth/v1/user',{headers:{...headers,Authorization:'Bearer '+token}})
   if(!res.ok)return error('Sign in required',401)
   const user=await res.json(), email=user.email?.toLowerCase()
-  if(!email||!user.email_confirmed_at||!allowed.has(email))return error('Access denied',403)
-  return login?cookie(token,3600):next(email)
+  if(!email||!user.email_confirmed_at)return error('Access denied',403)
+  const member=await access(env,email)
+  if(!member)return error('Access disabled.',403)
+  if(setPassword){
+    const update=await fetch(env.AUTH_URL+'/auth/v1/user',{method:'PUT',headers:{...headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({password})})
+    return update.ok?cookie('',0):error('Unable to set password. Request a fresh link.')
+  }
+  return login?cookie(token,3600):next(email,member)
 }
