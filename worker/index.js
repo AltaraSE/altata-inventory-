@@ -152,6 +152,7 @@ async function route(request, env) {
   const name = preferredName || accountName;
   const db = env.DB;
   const path = url.pathname;
+  if(path==='/api/receipts')return isManager?receipts(request,db,email):error('Managers only.',403)
   if (request.method === 'GET' && path === '/api/state') return state(db, email, name, accountName, preferredName, isManager, isOwner);
   if (request.method === 'PUT' && path === '/api/profile') {
     const body = await bodyOf(request);
@@ -336,4 +337,45 @@ async function authenticate(req, env, next) {
     return update.ok?cookie('',0):error('Unable to set password. Request a fresh link.')
   }
   return login?cookie(token,3600):next(email,member)
+}
+
+async function receipts(req,db,email){
+  if(req.method==='GET'){
+    const month=new URL(req.url).searchParams.get('month')
+    if(!/^\d{4}-\d{2}$/.test(month))return error('Choose a month.')
+    const rows=await db.prepare("SELECT value FROM settings WHERE key LIKE ? ORDER BY key DESC").bind('receipt:'+month+'-%').all()
+    return json(rows.results.map(r=>JSON.parse(r.value)))
+  }
+  if(req.method!=='POST'||!req.headers.get('content-type')?.startsWith('application/json'))return error('Expected a receipt.')
+  const b=await bodyOf(req)
+  if(!['SalonCentric','Armstrong McCall'].includes(b?.store)||!/^\d{4}-\d{2}-\d{2}$/.test(b.date)||!Number.isFinite(Date.parse(b.date))||new Date(b.date).toISOString().slice(0,10)!==b.date||
+     !/^[A-Za-z0-9-]{1,48}$/.test(b.ref)||typeof b.ref!=='string'||!Number.isSafeInteger(b.cents)||b.cents<0||b.cents>99999999||
+     !Array.isArray(b.items)||!b.items.length||b.items.length>500)return error('Check the receipt details.')
+  const ids=new Set()
+  for(const item of b.items){
+    if(typeof item?.id!=='string'||!item.id||item.id.length>160||ids.has(item.id)||!Number.isInteger(item.qty)||!quantity(item.qty))return error('Check product quantities.')
+    ids.add(item.id)
+  }
+  const ref=b.ref.toUpperCase(), key=['receipt',b.date,b.store,ref].join(':')
+  const items=b.items.map(({id,qty})=>({id,qty})), lines=JSON.stringify(items), now=new Date().toISOString()
+  const record=JSON.stringify({store:b.store,date:b.date,ref,cents:b.cents,items,email,now})
+  // A missing or changed stock count forces the NOT NULL constraint to abort the entire batch.
+  const checked=JSON.stringify(b.items.map(({id,stock})=>({id,stock})))
+  if(b.items.some(x=>!Number.isInteger(x.stock)))return error('Refresh stock first.')
+  try{
+    await db.batch([
+      db.prepare(`INSERT INTO settings(key,value) SELECT ?, CASE WHEN count(*)=? THEN ? ELSE NULL END
+        FROM json_each(?) j JOIN products p ON p.id=json_extract(j.value,'$.id')
+        WHERE p.status='active' AND p.on_hand=json_extract(j.value,'$.stock')`).bind(key,items.length,record,checked),
+      db.prepare(`INSERT INTO movements(id,product_id,qty,kind,actor_email,created_at)
+        SELECT lower(hex(randomblob(16))),json_extract(value,'$.id'),json_extract(value,'$.qty'),'receive',?,? FROM json_each(?)`).bind(email,now,lines),
+      db.prepare(`UPDATE products SET on_hand=on_hand+json_extract(j.value,'$.qty'), updated_at=?
+        FROM json_each(?) j WHERE products.id=json_extract(j.value,'$.id')`).bind(now,lines)
+    ])
+    return json({ok:true})
+  }catch(e){
+    if((await db.prepare('SELECT key FROM settings WHERE key=?').bind(key).first()))return error('Receipt already recorded. Check monthly spending before continuing.',409)
+    if(String(e).includes('NOT NULL'))return error('Stock changed. Reload and review quantities.',409)
+    throw e
+  }
 }

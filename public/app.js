@@ -101,7 +101,7 @@ function purchaseGroup(title, subtitle, products) {
   if (!products.length) return '';
   return `<h2 class="section-label">${title} · ${products.length}</h2><section class="panel"><div class="panel-head"><p class="panel-sub">${subtitle}</p></div><table class="purchase-table"><thead><tr><th>Product</th><th>On shelf</th><th>Held</th><th>Available</th><th>Status</th><th>Buy</th></tr></thead><tbody>${products.map(purchaseRow).join('')}</tbody></table></section>`;
 }
-function purchasing() {
+function originalPurchasing() {
   const buy = toBuy(), count = buy.reduce((total,p)=>total+need(p),0);
   return `${header('This week’s purchase list.', 'What to order, based on shelf stock minus upcoming reservations.', buy.length ? '<a class="button outline" href="/api/purchasing.csv">↓ Download CSV</a>' : '<button class="button outline" disabled>↓ Download CSV</button>')}${sampleNotice()}${buy.some(p=>p.sample===2)?'<div class="note-box">Photo counts are provisional. Confirm those shelf counts before placing the order.</div>':''}
     <div class="purchase-summary"><div><strong>${buy.length} products · ${count} units to buy</strong><p>Buy quantities refill each product to its target stock level. Adjust targets in Products.</p></div><button class="button dark small" data-action="copy" ${!buy.length?'disabled':''}>Copy list</button></div>
@@ -280,4 +280,97 @@ function editEmployee(m,mail){
       }catch(err){btn.disabled=false;fail(err)}
     }
   }
+}
+
+function localDay(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago'}).format(new Date())}
+function weekEnd(){
+ const d=new Date(localDay()+'T12:00Z')
+ d.setUTCDate(d.getUTCDate()+6)
+ return d.toISOString().slice(0,10)
+}
+function purchasing(){
+ if(!state.data.user.manager)return originalPurchasing()
+ queueMicrotask(setupShopping)
+ return header('Weekly shopping','Check off one receipt at a time. Stock changes only when you confirm delivery.')+
+ `<section class="shopping">
+ <details class="panel ledger"><summary>Monthly spending</summary><input class="select" aria-label="Spending month" type="month" id="period" value="${localDay().slice(0,7)}"><div id="totals"></div></details>
+ <div class="toolbar"><label>Include reservations through <input type="date" class="select" id="through" value="${weekEnd()}"></label>
+ <input class="search" type="search" id="find-buy" placeholder="Search brand or shade" aria-label="Search shopping list">
+ <select class="select" id="scope" aria-label="Show products"><option value="buy">Suggested purchases</option><option value="urgent">Reservation shortages</option><option value="cart">Checked items</option><option value="all">All products</option></select></div>
+ <p>Includes earlier open reservations. Suggested quantities refill to target when available stock reaches the reorder point. Overview and CSV include all dates.</p>
+ <div class="basket"><span id="basket-count" aria-live="polite"></span><button id="review" class="button dark small">Review receipt</button></div>
+ <div id="shopping-lines"></div><details><summary>All dates · Copy or download</summary>${originalPurchasing()}</details></section>`
+}
+function setupShopping(){
+ const root=$('.shopping')
+ if(!root)return
+ const key='shopping-v1:'+state.data.user.email
+ const products=active(), byId=new Map(products.map(p=>[p.id,p]))
+ let cart=new Map()
+ try{cart=new Map(JSON.parse(localStorage.getItem(key)||'[]').filter(([id,q])=>byId.has(id)&&Number.isInteger(q)&&q>0))}catch{}
+ const money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
+ const title=p=>[p.brand,p.name,p.variant].filter(Boolean).join(' · ')
+ function update(){
+   $('#basket-count').textContent=cart.size+' checked · This browser'
+   $('#review').disabled=!cart.size
+   try{localStorage.setItem(key,JSON.stringify([...cart]))}catch{if(typeof toast==='function')toast('Checklist only available until you leave this page.')}
+ }
+ const lines=$('#shopping-lines')
+ function draw(){
+  const end=$('#through').value,scope=$('#scope').value
+  const terms=$('#find-buy').value.toLowerCase().trim().split(/\s+/)
+  const holds=new Map()
+  for(const r of state.data.reservations)if(!end||r.service_date<=end)holds.set(r.product_id,(holds.get(r.product_id)||0)+number(r.qty))
+  const rows=products.map(p=>{
+    const held=holds.get(p.id)||0,left=p.on_hand-held
+    return {p,held,left,q:left<=p.par?Math.max(0,p.target-left,-left):0}
+  }).filter(({p,q,left})=>(scope==='all'||(scope==='cart'?cart.has(p.id):scope==='urgent'?left<0:q>0))&&terms.every(t=>(title(p)+' '+p.sku).toLowerCase().includes(t)))
+  rows.sort((a,b)=>Number(b.left<0)-Number(a.left<0)||a.p.brand.localeCompare(b.p.brand)||title(a.p).localeCompare(title(b.p)))
+  let last=null
+  lines.innerHTML=rows.map(({p,held,left,q})=>{
+    const group=(left<0?'Urgent · ':'')+(p.brand||'Other'), heading=last===group?'':'<h2 class="section-label">'+safe(group)+'</h2>'
+    last=group
+    return heading+`<div class="pick"><label><input type="checkbox" data-pick="${safe(p.id)}" ${cart.has(p.id)?'checked':''}><span><b>${safe(p.name)} ${safe(p.variant)}</b><small>${p.on_hand} on shelf · ${held} held · ${q} suggested ${safe(p.unit)}${p.sample===2?' · Verify count':''}</small></span></label>
+    <input type="number" min="1" max="100000" step="1" value="${cart.get(p.id)||q||1}" aria-label="Quantity for ${safe(title(p))}"></div>`
+  }).join('')||'<div class="empty">No products match this view.</div>'
+  update()
+ }
+ lines.onchange=e=>{
+   const row=e.target.closest('.pick'),box=$('[data-pick]',row),qty=$('input[type=number]',row)
+   if(!qty.value||!qty.checkValidity()){qty.value=cart.get(box.dataset.pick)||1;toast('Use a positive whole number.')}
+   if(box.checked)cart.set(box.dataset.pick,Number(qty.value))
+   else cart.delete(box.dataset.pick)
+   update()
+ }
+ $('#find-buy').oninput=draw
+ $('#scope').onchange=$('#through').onchange=draw
+ $('#review').onclick=()=>{
+   const entries=[...cart]
+   modal('Confirm received items',`<p>Check actual quantities before saving. This adds stock and records one purchase.</p>`+
+   entries.map(([id,q],i)=>field(safe(title(byId.get(id))),'line'+i,q,'type="number" min="1" max="100000" required')).join('')+
+   selectField('Supplier','store',['SalonCentric','Armstrong McCall'])+
+   field('Purchase date','date',localDay(),'type="date" required')+
+   field('Receipt number (letters, digits or hyphens)','ref','','maxlength="48" required')+
+   field('Inventory total including tax ($)','total','','type="number" min="0" max="999999.99" step="0.01" required')+
+   '<p id="receipt-error" role="alert"></p>',async f=>{
+     const items=entries.map(([id],i)=>({id,stock:byId.get(id).on_hand,qty:Number(f.get('line'+i))}))
+     try{await api('/api/receipts',{method:'POST',body:JSON.stringify({store:f.get('store'),date:f.get('date'),ref:f.get('ref').trim(),cents:Math.round(Number(f.get('total'))*100),items})})}
+     catch(e){if($('#receipt-error'))$('#receipt-error').textContent=e.message;throw e}
+     cart.clear();try{localStorage.removeItem(key)}catch{}
+     toast('Stock and spending recorded.')
+   },'Confirm & add stock')
+ }
+ const period=$('#period'),totals=$('#totals')
+ period.onchange=async()=>{
+   const month=period.value
+   totals.textContent='Loading…'
+   try{
+    const records=await api('/api/receipts?month='+encodeURIComponent(month))
+    if(period.value!==month)return
+    const sum=store=>money(records.reduce((n,r)=>n+(!store||r.store===store?r.cents:0),0))
+    totals.innerHTML='<h2>'+sum()+'</h2><p>SalonCentric '+sum('SalonCentric')+' · Armstrong McCall '+sum('Armstrong McCall')+'</p>Only confirmed receipts appear here.'+records.map(r=>'<p>'+safe(r.date)+' · '+safe(r.store)+' #'+safe(r.ref)+' · '+money(r.cents)+'</p>').join('')
+   }catch(e){totals.textContent=e.message}
+ }
+ $('.ledger').ontoggle=()=>{if($('.ledger')?.open)period.onchange()}
+ draw()
 }
